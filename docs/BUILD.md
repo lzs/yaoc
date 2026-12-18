@@ -92,19 +92,19 @@ If Chromium is already available separately, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE
 ## Builds and packaging
 
 ```powershell
-# Beta builds: one frontend build and timestamp shared by both targets.
+# Canary builds by default: one frontend build and timestamp shared by both targets.
 npm.cmd run dist:all
 
 # Or build one architecture.
 npm.cmd run dist:x64
 npm.cmd run dist:arm64
 
-# Rebuild notices, package one NSIS installer with both native builds, then stage portable payloads.
+# Rebuild notices and stage both unsigned Canary portable executables and ZIPs.
 npm.cmd run notices
-npm.cmd run package:installers
+npm.cmd run package:portable
 ```
 
-`dist:*` creates Beta builds. Use `npm.cmd run release` only when preparing an official build; `release:x64` and `release:arm64` build a single official target. The version comes from `package.json`; Cargo and Tauri metadata must use the same version.
+`dist:*` creates Canary builds by default. For requested signed Beta distribution with installers, run `scripts/build-local.ps1 -Channel Beta -Sign` from the source checkout. Use `npm.cmd run release` only when explicitly instructed to build an official release; `release:x64` and `release:arm64` build a single official target. The version comes from `package.json`; Cargo and Tauri metadata must use the same version.
 
 Official releases use `major.minor.patch`, such as `2026.1.0`. Normal builds use `major.minor.patch-devMMDDHHMM`, for example `2026.1.0-dev01272005` for January 27 at 20:05 in the build machine's local time. The `dev` prefix keeps zero-padded months valid in SemVer. YAOC retains its calendar convention: the first component is the year and the second is the major version within that year. Settings > About contains the build details and a Canary, Beta, or Official Release badge (set by `YAOC_BUILD_CHANNEL` for non-official builds, default Canary); the version has no `v` prefix or word `beta`.
 
