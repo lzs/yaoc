@@ -6,6 +6,10 @@ type Run = {
   unavailable: boolean;
   cancelled?: boolean;
   terminal?: Outcome;
+  responseText: string;
+  responseAttachments: boolean;
+  chatFinal?: boolean;
+  confirmedSuccess?: boolean;
   timer?: ReturnType<typeof setTimeout>;
 };
 type Session = {
@@ -74,6 +78,14 @@ export class RunCompletionTracker {
     if (run) run.cancelled = true;
   }
 
+  sessionKeyForRun(id: unknown) {
+    if (typeof id !== 'string' || !id) return undefined;
+    const keys = [...this.sessions]
+      .filter(([, session]) => session.runs.has(id))
+      .map(([key]) => key);
+    return keys.length === 1 ? keys[0] : undefined;
+  }
+
   private start(key: string, id: string) {
     if (this.retired.has(`${key}\0${id}`)) return;
     const session = this.session(key);
@@ -81,13 +93,24 @@ export class RunCompletionTracker {
       this.busy(key, true);
       return;
     }
-    const run: Run = { id, waiting: false, unavailable: false };
+    const run: Run = {
+      id,
+      waiting: false,
+      unavailable: false,
+      responseText: '',
+      responseAttachments: false,
+    };
     session.runs.set(id, run);
     this.busy(key, true);
     this.confirm(key, session, run);
   }
 
-  event(key: string, name: string, payload: Record<string, any>) {
+  event(
+    key: string,
+    name: string,
+    payload: Record<string, any>,
+    response?: { text: string; replaceText: boolean; hasAttachments: boolean }
+  ) {
     const id = typeof payload.runId === 'string' ? payload.runId : '';
     if (!id) return false;
     if (this.retired.has(`${key}\0${id}`)) return true;
@@ -107,18 +130,27 @@ export class RunCompletionTracker {
         (payload.final || payload.state === 'final' || payload.state === 'completed')) ||
       phase === 'end';
 
-    if (!terminal) {
-      this.start(key, id);
-      return true;
-    }
+    if (!terminal) this.start(key, id);
     const session = this.sessions.get(key);
     const run = session?.runs.get(id);
     // Unknown/older terminal events must never take ownership of a newer run.
     if (!session || !run) return true;
+    if (name === 'chat' && (!payload.message?.role || payload.message.role === 'assistant')) {
+      if (response) {
+        run.responseText = response.replaceText ? response.text : run.responseText + response.text;
+        run.responseAttachments ||= response.hasAttachments;
+      }
+      if (terminal && !failed) run.chatFinal = true;
+    }
+    if (!terminal) return true;
     run.cancelled ||=
       payload.state === 'aborted' || Boolean(payload.aborted || payload.data?.aborted);
-    run.terminal = failed ? 'failed' : lifecycle ? 'success' : 'unknown';
-    if (run.unavailable) this.finish(key, session, run, run.cancelled ? 'failed' : run.terminal);
+    if (run.terminal !== 'failed')
+      run.terminal = failed ? 'failed' : lifecycle ? 'success' : 'unknown';
+    if (run.confirmedSuccess && (failed || run.chatFinal))
+      this.finish(key, session, run, run.cancelled || failed ? 'failed' : 'success');
+    else if (run.unavailable)
+      this.finish(key, session, run, run.cancelled ? 'failed' : run.terminal);
     return true;
   }
 
@@ -144,12 +176,15 @@ export class RunCompletionTracker {
         if (!current()) return;
         run.waiting = false;
         if (result?.status === 'ok') {
-          this.finish(
-            key,
-            session,
-            run,
-            run.cancelled || run.terminal === 'failed' ? 'failed' : 'success'
-          );
+          const outcome = run.cancelled || run.terminal === 'failed' ? 'failed' : 'success';
+          if (outcome === 'failed' || run.chatFinal) {
+            this.finish(key, session, run, outcome);
+          } else {
+            // The wait response can arrive before the final chat frame. Allow it
+            // to replace streamed text (including a silent heartbeat result).
+            run.confirmedSuccess = true;
+            run.timer = setTimeout(() => this.finish(key, session, run, outcome), 1000);
+          }
         } else if (result?.status === 'error') {
           this.finish(key, session, run, 'failed');
         } else if (result?.status === 'timeout' || result?.status === 'pending') {
@@ -174,10 +209,15 @@ export class RunCompletionTracker {
   }
 
   private finish(key: string, session: Session, run: Run, outcome: Outcome) {
+    if (this.sessions.get(key) !== session || session.runs.get(run.id) !== run) return;
+    if (run.cancelled || run.terminal === 'failed') outcome = 'failed';
     if (run.timer) clearTimeout(run.timer);
     session.runs.delete(run.id);
     this.retire(key, run.id);
-    session.succeeded ||= outcome === 'success';
+    const text = run.responseText.trim();
+    const hasResponse =
+      run.responseAttachments || Boolean(text && !/^(HEARTBEAT_OK|NO_REPLY)$/.test(text));
+    session.succeeded ||= outcome === 'success' && hasResponse;
     session.failed ||= outcome !== 'success';
     this.flush(key, session);
   }

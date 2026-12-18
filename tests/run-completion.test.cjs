@@ -35,7 +35,12 @@ function fixture() {
     (key) => completed.push(key)
   );
   const event = (id, state = 'delta', extra = {}) =>
-    tracker.event('session', 'chat', { runId: id, state, ...extra });
+    tracker.event(
+      'session',
+      'chat',
+      { runId: id, state, ...extra },
+      { text: 'Visible reply', replaceText: false, hasAttachments: false }
+    );
   const result = async (id, status) => {
     await settle();
     waits.get(id).resolve({ status });
@@ -76,6 +81,7 @@ test('older and unknown finals cannot stop newer or overlapping runs', async () 
   assert.equal(f.busy.get('session'), true);
   assert.equal(f.tracker.runId('session'), 'newer');
   assert.equal(f.completed.length, 0);
+  f.event('newer', 'final');
   await f.result('newer', 'ok');
   assert.equal(f.busy.get('session'), false);
   assert.equal(f.completed.length, 1);
@@ -110,6 +116,7 @@ test('an early completion waits for send acknowledgment and stale send failures 
   const f = fixture();
   const token = f.tracker.beginSend('session');
   f.event('run');
+  f.event('run', 'final');
   await f.result('run', 'ok');
   assert.equal(f.busy.get('session'), true);
   assert.equal(f.completed.length, 0);
@@ -158,4 +165,122 @@ test('unsupported wait falls back to a matching lifecycle end, never a chat-only
     assert.equal(f.busy.get('session'), false);
     assert.equal(f.completed.length, lifecycle ? 1 : 0);
   }
+});
+
+function expireTimers(f) {
+  const callbacks = [...f.timers.values()];
+  f.timers.clear();
+  callbacks.forEach((callback) => callback());
+}
+
+test('background lifecycle, thinking and tool-only runs finish silently', async () => {
+  for (const stream of ['lifecycle', 'reasoning', 'tool']) {
+    const f = fixture();
+    f.tracker.event('session', 'agent', { runId: 'background', stream, data: { phase: 'start' } });
+    await f.result('background', 'ok');
+    expireTimers(f);
+    assert.equal(f.busy.get('session'), false);
+    assert.deepEqual(f.completed, []);
+  }
+});
+
+test('empty and silent protocol responses never notify, even after streamed text', async () => {
+  for (const text of ['', '   ', 'HEARTBEAT_OK', 'NO_REPLY']) {
+    const f = fixture();
+    f.event('run');
+    f.tracker.event(
+      'session',
+      'chat',
+      { runId: 'run', state: 'final', message: { role: 'assistant' } },
+      { text, replaceText: true, hasAttachments: false }
+    );
+    await f.result('run', 'ok');
+    assert.deepEqual(f.completed, []);
+    assert.equal(f.busy.get('session'), false);
+  }
+  const f = fixture();
+  f.event('run');
+  f.tracker.event(
+    'session',
+    'chat',
+    { runId: 'run', state: 'final', message: {} },
+    { text: 'NO_REPLY', replaceText: true, hasAttachments: false }
+  );
+  await f.result('run', 'ok');
+  assert.deepEqual(f.completed, []);
+});
+
+test('wait success before the final chat allows the final response or silent marker to arrive', async () => {
+  for (const text of ['Actual reply', 'HEARTBEAT_OK']) {
+    const f = fixture();
+    f.event('run');
+    await f.result('run', 'ok');
+    assert.deepEqual(f.completed, []);
+    f.tracker.event('session', 'agent', { runId: 'run', stream: 'lifecycle', phase: 'end' });
+    assert.deepEqual(f.completed, []);
+    f.tracker.event(
+      'session',
+      'chat',
+      { runId: 'run', state: 'final', message: {} },
+      { text, replaceText: true, hasAttachments: false }
+    );
+    assert.equal(f.completed.length, text === 'Actual reply' ? 1 : 0);
+    assert.equal(f.timers.size, 0);
+  }
+});
+
+test('attachment-only assistant replies notify; user messages cannot supply response evidence', async () => {
+  for (const role of ['assistant', 'user']) {
+    const f = fixture();
+    f.tracker.event('session', 'agent', { runId: 'run', stream: 'lifecycle', phase: 'start' });
+    f.tracker.event(
+      'session',
+      'chat',
+      { runId: 'run', state: 'final', message: { role } },
+      { text: '', replaceText: false, hasAttachments: true }
+    );
+    await f.result('run', 'ok');
+    expireTimers(f);
+    assert.equal(f.completed.length, role === 'assistant' ? 1 : 0);
+  }
+});
+
+test('sessionless events resolve only to an unambiguous tracked run', () => {
+  const f = fixture();
+  assert.equal(f.tracker.sessionKeyForRun('unknown'), undefined);
+  const token = f.tracker.beginSend('original');
+  f.tracker.acknowledge('original', token, 'known');
+  assert.equal(f.tracker.sessionKeyForRun('known'), 'original');
+  f.tracker.event('other', 'agent', { runId: 'known', stream: 'lifecycle', phase: 'start' });
+  assert.equal(f.tracker.sessionKeyForRun('known'), undefined);
+  f.tracker.clear();
+  assert.equal(f.tracker.sessionKeyForRun('known'), undefined);
+});
+
+test('cancellation during final-frame grace and stale grace callbacks stay silent', async () => {
+  for (const action of ['abort', 'cancel', 'clear']) {
+    const f = fixture();
+    f.event('run');
+    await f.result('run', 'ok');
+    const stale = [...f.timers.values()][0];
+    if (action === 'abort') f.tracker.abort('session', 'run');
+    else if (action === 'cancel') f.tracker.cancel('session');
+    else f.tracker.clear();
+    stale();
+    stale();
+    assert.deepEqual(f.completed, []);
+    assert.equal(f.busy.get('session'), false);
+  }
+});
+
+test('overlapping silent runs do not suppress a real reply or notify by themselves', async () => {
+  const f = fixture();
+  f.event('reply', 'delta');
+  f.event('reply', 'final');
+  f.tracker.event('session', 'agent', { runId: 'silent', stream: 'lifecycle', phase: 'start' });
+  await f.result('reply', 'ok');
+  assert.deepEqual(f.completed, []);
+  await f.result('silent', 'ok');
+  expireTimers(f);
+  assert.deepEqual(f.completed, ['session']);
 });

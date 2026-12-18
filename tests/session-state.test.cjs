@@ -224,6 +224,7 @@ async function event(sessionKey, state, extra = {}) {
   });
   finishFixture(fixtureRun('b'));
   await settle();
+  for (const callback of [...timers.values()]) callback();
   runIds.delete(key('b'));
   render();
   assert.equal(view.isStreaming, false, 'Confirmed agent lifecycle completion clears busy state');
@@ -747,7 +748,12 @@ async function event(sessionKey, state, extra = {}) {
   });
   listener({
     event: 'chat',
-    payload: { sessionKey: 'notification-check', runId: notificationRun, state: 'final' },
+    payload: {
+      sessionKey: 'notification-check',
+      runId: notificationRun,
+      state: 'final',
+      message: { role: 'assistant', content: 'Here is the response.' },
+    },
   });
   await settle();
   render();
@@ -779,6 +785,82 @@ async function event(sessionKey, state, extra = {}) {
   finishFixture(cancelledRun);
   await settle();
   assert.equal(notifications.length, 1, 'Cancellation does not send a success toast');
+  // Unknown sessionless activity must neither animate the selected chat nor
+  // inject a message into it. Known runs retain their original session.
+  render();
+  const messageCount = view.messages.length;
+  listener({
+    event: 'agent',
+    payload: { runId: 'unrelated', stream: 'lifecycle', phase: 'start' },
+  });
+  listener({
+    event: 'chat',
+    payload: { runId: 'unrelated', state: 'delta', delta: 'Unrelated text' },
+  });
+  await settle();
+  render();
+  assert.equal(view.isStreaming, false);
+  assert.equal(view.messages.length, messageCount);
+  assert.equal(waiters.has('unrelated'), false);
+  for (const text of [null, '', 'HEARTBEAT_OK', 'NO_REPLY']) {
+    const runId = `silent-${text}`;
+    listener({
+      event: 'agent',
+      payload: { sessionKey: 'notification-check', runId, stream: 'lifecycle', phase: 'start' },
+    });
+    await settle();
+    if (text !== null)
+      listener({
+        event: 'chat',
+        payload: {
+          sessionKey: 'notification-check',
+          runId,
+          state: 'final',
+          message: { role: 'assistant', content: text },
+        },
+      });
+    finishFixture(runId);
+    await settle();
+    for (const callback of [...timers.values()]) callback();
+    render();
+    assert.equal(view.isStreaming, false);
+    assert.equal(
+      notifications.length,
+      1,
+      'Successful background activity without a reply stays silent'
+    );
+  }
+  const originalSession = 'agent:main:original-notification';
+  listener({
+    event: 'agent',
+    payload: {
+      sessionKey: originalSession,
+      runId: 'sessionless-known',
+      stream: 'lifecycle',
+      phase: 'start',
+    },
+  });
+  await settle();
+  listener({
+    event: 'chat',
+    payload: {
+      runId: 'sessionless-known',
+      state: 'final',
+      message: {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'Reply in original session' }],
+      },
+    },
+  });
+  finishFixture('sessionless-known');
+  await settle();
+  render();
+  assert.equal(notifications.length, 2);
+  assert.match(notifications.at(-1)[1], /original-notification/);
+  assert.equal(
+    view.messages.some((message) => message.content === 'Reply in original session'),
+    false
+  );
   focused = true;
   console.log(
     'PASS: background notifications require confirmed run completion and ignore stale/duplicate/cancelled runs'

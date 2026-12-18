@@ -1821,7 +1821,9 @@ export default function App({ initialCompanion }: { initialCompanion?: Companion
         const currentAgent = uiStateRef.current.selectedAgentId || 'main';
         const rawSessionKey = payload.sessionKey
           ? String(payload.sessionKey)
-          : uiStateRef.current.selectedSessionKey || 'main';
+          : runCompletionRef.current!.sessionKeyForRun(payload.runId);
+        // Sessionless background events cannot be assigned to whichever chat is open.
+        if (!rawSessionKey) return;
         const eventAgentId = sessionAgentId(
           rawSessionKey,
           payload.agentId ? String(payload.agentId) : currentAgent
@@ -1853,7 +1855,14 @@ export default function App({ initialCompanion }: { initialCompanion?: Companion
           });
         }
 
-        const tracked = runCompletionRef.current!.event(eventGatewayKey, eventName, payload);
+        const tracked = runCompletionRef.current!.event(
+          eventGatewayKey,
+          eventName,
+          payload,
+          chatUpdate
+            ? { ...chatUpdate, hasAttachments: chatUpdate.attachments.length > 0 }
+            : undefined
+        );
         if (!tracked && !runCompletionRef.current!.runId(eventGatewayKey) && eventName === 'chat') {
           const state = payload.state;
           const isFinal = Boolean(
