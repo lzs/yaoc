@@ -19,7 +19,7 @@ use ed25519_dalek::{
     Signer, SigningKey,
 };
 use futures_util::{SinkExt, StreamExt};
-use rand::rngs::OsRng;
+use getrandom::{rand_core::UnwrapErr, SysRng};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -115,7 +115,7 @@ fn load_or_create_device_identity() -> Result<DeviceIdentity, String> {
         Err(error) => return Err(format!("Could not read device-identity.json: {error}")),
     }
 
-    let mut csprng = OsRng;
+    let mut csprng = UnwrapErr(SysRng);
     let signing_key = SigningKey::generate(&mut csprng);
     let verifying_key = signing_key.verifying_key();
     let raw_pub = verifying_key.to_bytes();
@@ -2367,6 +2367,50 @@ mod tests {
             "https://[::1]:18789"
         );
         assert!(gateway_origin(&url::Url::parse("ftp://example.com").unwrap()).is_err());
+    }
+
+    #[test]
+    fn system_generated_device_keys_round_trip() {
+        let key = SigningKey::generate(&mut UnwrapErr(SysRng));
+        let encoded = key.to_pkcs8_pem(LineEnding::LF).unwrap();
+        let restored = SigningKey::from_pkcs8_pem(&encoded).unwrap();
+        assert_eq!(restored.to_bytes(), key.to_bytes());
+        let challenge = b"device identity round trip";
+        let signature = restored.sign(challenge);
+        key.verifying_key()
+            .verify_strict(challenge, &signature)
+            .unwrap();
+    }
+
+    #[test]
+    fn existing_pkcs8_device_keys_preserve_identity_and_signatures() {
+        // RFC 8032 test vector 1, encoded in the PKCS#8 v1 and v2 formats.
+        let legacy_keys = [
+            r#"-----BEGIN PRIVATE KEY-----
+MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g
+-----END PRIVATE KEY-----"#,
+            r#"-----BEGIN PRIVATE KEY-----
+MFECAQEwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g
+gSEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=
+-----END PRIVATE KEY-----"#,
+        ];
+        for pem in legacy_keys {
+            let key = SigningKey::from_pkcs8_pem(pem).unwrap();
+            assert_eq!(
+                hex::encode(key.verifying_key().to_bytes()),
+                "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+            );
+            let signature = key.sign(b"");
+            assert_eq!(
+                hex::encode(signature.to_bytes()),
+                "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
+            );
+            key.verifying_key().verify_strict(b"", &signature).unwrap();
+            let encoded = key.to_pkcs8_pem(LineEnding::LF).unwrap();
+            let restored = SigningKey::from_pkcs8_pem(&encoded).unwrap();
+            assert_eq!(restored.to_bytes(), key.to_bytes());
+            assert_eq!(restored.sign(b"").to_bytes(), signature.to_bytes());
+        }
     }
 
     #[test]

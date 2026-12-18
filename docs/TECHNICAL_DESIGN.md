@@ -81,7 +81,7 @@ yaoc/
 `get_storage_dir()` resolves exclusively to `%APPDATA%\yaoc`. Missing, empty, or relative `APPDATA` values are errors; there are no alternative-directory or temporary-directory fallbacks. YAOC does not discover, read, or migrate an older application data directory:
 
 1. **`device-identity.json` (`DeviceIdentity`):**
-   - Generated once on first run using `ed25519_dalek::SigningKey::generate(&mut OsRng)`.
+   - Generated once on first run using `ed25519_dalek` 3.x and the operating-system CSPRNG (`getrandom::SysRng` through `UnwrapErr`). Existing PKCS#8 device keys and the Gateway challenge-signature format remain compatible.
    - Fields:
      - `deviceId`: Hex-encoded SHA-256 digest of the raw 32-byte Ed25519 public key (`sha2::Sha256`).
      - `publicKeyBase64Url`: Raw 32-byte Ed25519 public key encoded with `URL_SAFE_NO_PAD`.
