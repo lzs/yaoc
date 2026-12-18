@@ -87,14 +87,27 @@ async function openApp(browser, options = {}) {
 
     window.testWindowActions = [];
     window.testCompanionChanges = [];
+    const companion = JSON.parse(
+      sessionStorage.getItem('testCompanionState') || '{"enabled":false,"translucent":false}'
+    );
+    const saveCompanion = () =>
+      sessionStorage.setItem('testCompanionState', JSON.stringify(companion));
     let maximized = Boolean(options.maximized);
     const windowCallbacks = new Set();
 
     window.testExports = [];
     window.testExpansions = [];
     window.openclawApi = {
+      getCompanionMode: async () => companion,
       setCompanionMode: async (enabled) => {
         window.testCompanionChanges.push(enabled);
+        companion.enabled = enabled;
+        saveCompanion();
+        return companion.translucent;
+      },
+      setCompanionTranslucency: async (translucent) => {
+        companion.translucent = translucent;
+        saveCompanion();
       },
       setWorkspaceWindowExpansion: async (change, width) => {
         window.testExpansions.push({ change, width });
@@ -466,12 +479,35 @@ async function openApp(browser, options = {}) {
       await page.getByRole('button', { name: 'Workspace Files' }).click();
       await workspace.waitFor();
       const originalDrawerWidth = (await workspace.boundingBox()).width;
+      const composer = page.getByRole('textbox', { name: 'Message Assistant' });
+      const normalHeight = (await composer.boundingBox()).height;
+      const modelControls = page.locator('.session-model-control');
+      await modelControls.waitFor();
       await page.keyboard.press('Alt+Shift+M');
       await workspace.waitFor({ state: 'hidden' });
       await sidebar.waitFor({ state: 'hidden' });
       assert.equal(await pin.getAttribute('aria-pressed'), 'true');
       await page.setViewportSize({ width: 380, height: 420 });
       assert.equal((await chat.boundingBox()).width, 380);
+      const caption = page.locator('.integrated-titlebar');
+      assert.equal((await caption.boundingBox()).height, 34);
+      assert.match(await caption.locator('.companion-session-title').textContent(), /Agent: main/);
+      await caption.getByRole('img', { name: /Gateway status/ }).waitFor();
+      assert.equal(await caption.getByRole('button', { name: 'Settings' }).count(), 0);
+      await page.locator('.chat-session-header').waitFor({ state: 'hidden' });
+      await modelControls.waitFor({ state: 'hidden' });
+      const shortHeight = (await composer.boundingBox()).height;
+      assert(shortHeight < normalHeight / 2);
+      await composer.fill('First line\nSecond line');
+      assert((await composer.boundingBox()).height > shortHeight);
+      const opacity = page.getByRole('button', { name: 'Translucent window' });
+      await opacity.click();
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('[aria-label="Translucent window"]')
+            ?.getAttribute('aria-pressed') === 'true'
+      );
       const close = await page.getByRole('button', { name: 'Close window' }).boundingBox();
       assert(close.x + close.width <= 380);
       await page.setViewportSize({ width: 1360, height: 860 });
@@ -480,7 +516,35 @@ async function openApp(browser, options = {}) {
       await sidebar.waitFor();
       assert.equal((await workspace.boundingBox()).width, originalDrawerWidth);
       assert.equal(await pin.getAttribute('aria-pressed'), 'false');
+      await modelControls.waitFor();
+      assert.equal(await composer.inputValue(), 'First line\nSecond line');
+      await opacity.waitFor({ state: 'hidden' });
       assert.deepEqual(await page.evaluate(() => window.testCompanionChanges), [true, false]);
+
+      await pin.click();
+      await page.locator('.companion-mode').waitFor();
+      await page.reload();
+      await page.locator('.companion-mode').waitFor();
+      await page.locator('.chat-session-header').waitFor({ state: 'hidden' });
+      assert.equal(await opacity.getAttribute('aria-pressed'), 'true');
+      await page.keyboard.press('Control+,');
+      const settings = page.getByRole('dialog', { name: 'Settings' });
+      await settings.waitFor();
+      assert.equal(await pin.getAttribute('aria-pressed'), 'false');
+      assert.equal((await caption.boundingBox()).height, 52);
+      await page.keyboard.press('Alt+Shift+M');
+      assert.equal(await pin.getAttribute('aria-pressed'), 'false');
+      await page.keyboard.press('Escape');
+      await settings.waitFor({ state: 'hidden' });
+      await pin.click();
+      await page.locator('.companion-mode').waitFor();
+      await page.keyboard.press('Control+/');
+      await settings.waitFor();
+      assert.equal(
+        await settings.getByRole('tab', { name: 'Shortcuts' }).getAttribute('aria-selected'),
+        'true'
+      );
+      assert.equal(await pin.getAttribute('aria-pressed'), 'false');
       await page.close();
     }
     for (const theme of ['dark', 'light']) {

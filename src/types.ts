@@ -151,6 +151,11 @@ export interface PromptTemplate {
   isBuiltIn?: boolean;
 }
 
+export interface CompanionModeStatus {
+  enabled: boolean;
+  translucent: boolean;
+}
+
 export interface UiSessionState {
   autoConnect?: boolean;
   selectedAgentId?: string;
@@ -205,7 +210,9 @@ declare global {
         action: 'minimize' | 'toggleMaximize' | 'close' | 'startDragging'
       ) => Promise<void>;
       getWindowMaximized?: () => Promise<boolean>;
-      setCompanionMode?: (enabled: boolean) => Promise<void>;
+      getCompanionMode?: () => Promise<CompanionModeStatus>;
+      setCompanionMode?: (enabled: boolean) => Promise<boolean>;
+      setCompanionTranslucency?: (translucent: boolean) => Promise<void>;
       onWindowMaximized?: (callback: (maximized: boolean) => void) => () => void;
 
       openExternalUrl?: (url: string) => Promise<{ ok: boolean }>;

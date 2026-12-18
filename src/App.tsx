@@ -36,6 +36,7 @@ import {
   AgentInfo,
   ChatAttachmentItem,
   ChatMessage,
+  CompanionModeStatus,
   ConnectionStatus,
   ExecApprovalRequest,
   GatewayProfile,
@@ -597,7 +598,7 @@ const MAX_WORKSPACE_WIDTH = 1000;
 const WORKSPACE_CONFLICT_PATTERN =
   /changed since it was read|session_file_conflict|agent_file_conflict|hash.*(?:mismatch|conflict)/i;
 
-export default function App() {
+export default function App({ initialCompanion }: { initialCompanion?: CompanionModeStatus } = {}) {
   const [sysInfo, setSysInfo] = useState<SystemInfo | null>(null);
   const [profiles, setProfiles] = useState<GatewayProfile[]>([]);
   const [activeProfileId, setActiveProfileId] = useState<string>('local-default');
@@ -797,12 +798,13 @@ export default function App() {
       window.removeEventListener('resize', updatePosition);
     };
   }, [sessionMenu, renamingSessionKey, sessions]);
+  const [companionMode, setCompanionMode] = useState(initialCompanion?.enabled ?? false);
   useLayoutEffect(() => {
     const input = composerInputRef.current;
     if (!input) return;
     input.style.height = 'auto';
     input.style.height = `${Math.min(input.scrollHeight, 220)}px`;
-  }, [composerText]);
+  }, [composerText, companionMode]);
 
   function focusComposerInput() {
     const focus = () => {
@@ -1097,7 +1099,9 @@ export default function App() {
   // Chat width to hold during window resizes; null while the drawer is closed or settling.
   const pinnedChatWidthRef = useRef<number | null>(null);
   const drawerChangeRef = useRef(0);
-  const [companionMode, setCompanionMode] = useState(false);
+  const [companionTranslucent, setCompanionTranslucent] = useState(
+    initialCompanion?.translucent ?? false
+  );
   const [companionError, setCompanionError] = useState('');
   const companionPending = useRef(false);
   const canUseCompanion = Boolean(window.openclawApi?.setCompanionMode);
@@ -1111,7 +1115,8 @@ export default function App() {
     drawerChangeRef.current++;
     pinnedChatWidthRef.current = null;
     try {
-      await api.setCompanionMode(enabled);
+      const translucent = await api.setCompanionMode(enabled);
+      setCompanionTranslucent(translucent);
       setCompanionMode(enabled);
       return true;
     } catch (error) {
@@ -1121,6 +1126,24 @@ export default function App() {
           (error instanceof Error ? error.message : String(error))
       );
       return false;
+    } finally {
+      companionPending.current = false;
+    }
+  }
+
+  async function toggleCompanionTranslucency() {
+    const api = window.openclawApi;
+    if (!api?.setCompanionTranslucency || companionPending.current) return;
+    companionPending.current = true;
+    setCompanionError('');
+    try {
+      await api.setCompanionTranslucency(!companionTranslucent);
+      setCompanionTranslucent(!companionTranslucent);
+    } catch (error) {
+      setCompanionError(
+        'Could not change window translucency: ' +
+          (error instanceof Error ? error.message : String(error))
+      );
     } finally {
       companionPending.current = false;
     }
@@ -3178,7 +3201,14 @@ export default function App() {
         !e.metaKey &&
         (e.code === 'KeyM' || e.key.toLowerCase() === 'm')
       ) {
-        if (e.defaultPrevented || e.isComposing || e.repeat || isRecordingHotkey) return;
+        if (
+          e.defaultPrevented ||
+          e.isComposing ||
+          e.repeat ||
+          isRecordingHotkey ||
+          showProfileModal
+        )
+          return;
         e.preventDefault();
         void changeCompanionMode(!companionMode);
         return;
@@ -3215,7 +3245,7 @@ export default function App() {
         (e.key === ',' || e.code === 'Comma')
       ) {
         e.preventDefault();
-        setShowProfileModal(true);
+        void openSettings();
         return;
       }
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'q') {
@@ -3254,10 +3284,15 @@ export default function App() {
     companionMode,
   ]);
 
+  async function openSettings(tab?: (typeof SETTINGS_TABS)[number]) {
+    if (companionMode && !(await changeCompanionMode(false))) return;
+    if (tab) setSettingsTab(tab);
+    setShowProfileModal(true);
+  }
+
   function openKeyboardShortcuts() {
     setShowQuickSwitcher(false);
-    setSettingsTab('shortcuts');
-    setShowProfileModal(true);
+    void openSettings('shortcuts');
     settingsDialogRef.current?.focus({ preventScroll: true });
   }
 
@@ -3705,6 +3740,7 @@ export default function App() {
 
   const isFileDirty = fileContent !== savedFileContent;
   const fileSizeBytes = new Blob([fileContent]).size;
+  const companionSessionTitle = `${selectedSessionKey} (Agent: ${selectedAgentId})`;
 
   return (
     <div
@@ -3725,10 +3761,29 @@ export default function App() {
       <TitleBar
         platform={sysInfo?.platform}
         companion={companionMode}
+        companionTranslucent={companionTranslucent}
+        onToggleCompanionTranslucency={
+          window.openclawApi?.setCompanionTranslucency && sysInfo?.platform === 'win32'
+            ? () => void toggleCompanionTranslucency()
+            : undefined
+        }
         onToggleCompanion={
           canUseCompanion ? () => void changeCompanionMode(!companionMode) : undefined
         }
       >
+        {companionMode && (
+          <div className="companion-title">
+            <span
+              className={`status-dot ${connStatus.state}`}
+              role="img"
+              aria-label={`Gateway status: ${connStatus.state}`}
+              title={`Gateway status: ${connStatus.state}`}
+            />
+            <span className="companion-session-title" title={companionSessionTitle}>
+              {companionSessionTitle}
+            </span>
+          </div>
+        )}
         <div className="brand">
           <img
             src={YAOC_ICON_URL}
@@ -3766,10 +3821,7 @@ export default function App() {
             className="btn settings-trigger"
             aria-label="Settings"
             title="Settings (Ctrl+,)"
-            onClick={() => {
-              setSettingsTab('general');
-              setShowProfileModal(true);
-            }}
+            onClick={() => void openSettings('general')}
           >
             <Settings size={17} aria-hidden="true" />
           </button>
@@ -4558,13 +4610,7 @@ export default function App() {
                 </div>
 
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-                  <button
-                    className="btn"
-                    onClick={() => {
-                      setSettingsTab('gateway');
-                      setShowProfileModal(true);
-                    }}
-                  >
+                  <button className="btn" onClick={() => void openSettings('gateway')}>
                     <Settings size={13} /> Gateway Profiles
                   </button>
                   <button className="btn btn-primary" onClick={() => handleConnect()}>
@@ -4807,11 +4853,15 @@ export default function App() {
                   className="composer-input"
                   aria-label="Message Assistant"
                   autoFocus
-                  rows={2}
+                  rows={companionMode ? 1 : 2}
                   placeholder={
-                    connStatus.state === 'connected'
-                      ? 'Message Assistant (type / for commands)'
-                      : 'Draft a message (connect to a Gateway to send)'
+                    companionMode
+                      ? connStatus.state === 'connected'
+                        ? 'Message Assistant'
+                        : 'Draft a message'
+                      : connStatus.state === 'connected'
+                        ? 'Message Assistant (type / for commands)'
+                        : 'Draft a message (connect to a Gateway to send)'
                   }
                   value={composerText}
                   onChange={(e) => {
@@ -4876,55 +4926,59 @@ export default function App() {
                   >
                     <Plus size={17} strokeWidth={1.6} />
                   </button>
-                  <SessionModelSwitcher
-                    leadingControl={
-                      <SessionTokenMeter
-                        session={
-                          connStatus.state === 'connected'
-                            ? sessions.find(
-                                (session) =>
-                                  session.key ===
-                                  toGatewaySessionKey(selectedAgentId, selectedSessionKey)
-                              )
-                            : undefined
-                        }
-                      />
-                    }
-                    connectionId={`${activeProfileId}:${connStatus.endpoint || ''}`}
-                    connected={connStatus.state === 'connected'}
-                    agentId={selectedAgentId}
-                    sessionKey={selectedSessionKey}
-                    model={sessions.find((session) => session.key === selectedSessionKey)?.model}
-                    modelProvider={
-                      sessions.find((session) => session.key === selectedSessionKey)?.modelProvider
-                    }
-                    thinkingLevel={
-                      sessions.find((session) => session.key === selectedSessionKey)?.thinkingLevel
-                    }
-                    thinkingMetadata={sessions.find(
-                      (session) => session.key === selectedSessionKey
-                    )}
-                    streaming={isStreaming}
-                    onBusyChange={setIsChangingModel}
-                    onThinkingChanged={(thinkingLevel) =>
-                      setSessions((previous) =>
-                        previous.map((session) =>
-                          session.key === selectedSessionKey
-                            ? { ...session, thinkingLevel }
-                            : session
+                  {!companionMode && (
+                    <SessionModelSwitcher
+                      leadingControl={
+                        <SessionTokenMeter
+                          session={
+                            connStatus.state === 'connected'
+                              ? sessions.find(
+                                  (session) =>
+                                    session.key ===
+                                    toGatewaySessionKey(selectedAgentId, selectedSessionKey)
+                                )
+                              : undefined
+                          }
+                        />
+                      }
+                      connectionId={`${activeProfileId}:${connStatus.endpoint || ''}`}
+                      connected={connStatus.state === 'connected'}
+                      agentId={selectedAgentId}
+                      sessionKey={selectedSessionKey}
+                      model={sessions.find((session) => session.key === selectedSessionKey)?.model}
+                      modelProvider={
+                        sessions.find((session) => session.key === selectedSessionKey)
+                          ?.modelProvider
+                      }
+                      thinkingLevel={
+                        sessions.find((session) => session.key === selectedSessionKey)
+                          ?.thinkingLevel
+                      }
+                      thinkingMetadata={sessions.find(
+                        (session) => session.key === selectedSessionKey
+                      )}
+                      streaming={isStreaming}
+                      onBusyChange={setIsChangingModel}
+                      onThinkingChanged={(thinkingLevel) =>
+                        setSessions((previous) =>
+                          previous.map((session) =>
+                            session.key === selectedSessionKey
+                              ? { ...session, thinkingLevel }
+                              : session
+                          )
                         )
-                      )
-                    }
-                    onModelChanged={(selection) =>
-                      setSessions((previous) =>
-                        previous.map((session) =>
-                          session.key === selectedSessionKey
-                            ? { ...session, ...selection }
-                            : session
+                      }
+                      onModelChanged={(selection) =>
+                        setSessions((previous) =>
+                          previous.map((session) =>
+                            session.key === selectedSessionKey
+                              ? { ...session, ...selection }
+                              : session
+                          )
                         )
-                      )
-                    }
-                  />
+                      }
+                    />
+                  )}
                   {isStreaming ? (
                     <button
                       type="button"
@@ -6473,9 +6527,7 @@ export default function App() {
           if (companionMode && !(await changeCompanionMode(false))) return;
           setShowNewSessionInput(true);
         }}
-        onOpenSettings={() => {
-          setShowProfileModal(true);
-        }}
+        onOpenSettings={() => void openSettings()}
         onOpenKeyboardShortcuts={openKeyboardShortcuts}
         onToggleWorkspace={() => void toggleWorkspace()}
         onToggleTheme={() => {

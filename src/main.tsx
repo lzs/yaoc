@@ -8,8 +8,13 @@ import { applyTheme, loadTheme } from './theme';
 applyTheme(loadTheme());
 initTauriBridge();
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>
-);
+async function renderApp() {
+  const companion = await window.openclawApi?.getCompanionMode?.().catch(() => undefined);
+  ReactDOM.createRoot(document.getElementById('root')!).render(
+    <React.StrictMode>
+      <App initialCompanion={companion} />
+    </React.StrictMode>
+  );
+}
+
+void renderApp();

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Copy, Minus, Pin, PinOff, Square, X } from 'lucide-react';
+import { Blend, Copy, Minus, Pin, PinOff, Square, X } from 'lucide-react';
 
 function windowAction(action: 'minimize' | 'toggleMaximize' | 'close' | 'startDragging') {
   void window.openclawApi?.windowAction?.(action).catch(console.error);
@@ -8,12 +8,16 @@ function windowAction(action: 'minimize' | 'toggleMaximize' | 'close' | 'startDr
 export default function TitleBar({
   platform,
   companion,
+  companionTranslucent,
   onToggleCompanion,
+  onToggleCompanionTranslucency,
   children,
 }: {
   platform?: string;
   companion: boolean;
+  companionTranslucent: boolean;
   onToggleCompanion?: () => void;
+  onToggleCompanionTranslucency?: () => void;
   children: ReactNode;
 }) {
   const [maximized, setMaximized] = useState(false);
@@ -56,6 +60,22 @@ export default function TitleBar({
       {children}
       {!macOS && (
         <div className="window-controls" role="group" aria-label="Window controls">
+          {companion && onToggleCompanionTranslucency && (
+            <button
+              type="button"
+              className="window-control"
+              aria-label="Translucent window"
+              aria-pressed={companionTranslucent}
+              title={
+                companionTranslucent
+                  ? 'Make companion window opaque'
+                  : 'Make companion window translucent'
+              }
+              onClick={onToggleCompanionTranslucency}
+            >
+              <Blend size={15} aria-hidden="true" />
+            </button>
+          )}
           {onToggleCompanion && (
             <button
               type="button"

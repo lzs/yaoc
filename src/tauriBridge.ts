@@ -1,4 +1,10 @@
-import { ConnectionStatus, GatewayProfile, SystemInfo, UiSessionState } from './types';
+import {
+  CompanionModeStatus,
+  ConnectionStatus,
+  GatewayProfile,
+  SystemInfo,
+  UiSessionState,
+} from './types';
 
 declare global {
   interface Window {
@@ -125,8 +131,11 @@ export function initTauriBridge(): void {
     windowAction: (action: 'minimize' | 'toggleMaximize' | 'close' | 'startDragging') =>
       invokeWithError<void>('window_action', { action }),
     getWindowMaximized: () => invokeWithError<boolean>('get_window_maximized'),
+    getCompanionMode: () => invokeWithError<CompanionModeStatus>('get_companion_mode'),
     setCompanionMode: (enabled: boolean) =>
-      invokeWithError<void>('set_companion_mode', { enabled }),
+      invokeWithError<boolean>('set_companion_mode', { enabled }),
+    setCompanionTranslucency: (translucent: boolean) =>
+      invokeWithError<void>('set_companion_translucency', { translucent }),
     onWindowMaximized: (callback: (maximized: boolean) => void) => {
       let unlisten: (() => void) | null = null;
       let disposed = false;

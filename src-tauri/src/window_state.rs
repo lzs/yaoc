@@ -24,11 +24,23 @@ struct Placement {
     maximized: bool,
 }
 
+#[derive(Deserialize, Serialize)]
+struct SavedWindowState {
+    #[serde(flatten)]
+    normal: Placement,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    companion: Option<Placement>,
+    #[serde(default)]
+    companion_translucent: bool,
+}
+
 #[derive(Default)]
 pub struct WindowState {
     ready: AtomicBool,
     placement: Mutex<Option<Placement>>,
     companion_restore: Mutex<Option<Placement>>,
+    companion_placement: Mutex<Option<Placement>>,
+    companion_translucent: AtomicBool,
     /// The workspace drawer's share of the window width while it is open, so
     /// closing the drawer gives that width back. Logical pixels.
     expansion: Mutex<Option<Expansion>>,
@@ -165,10 +177,15 @@ pub fn restore(window: &Window) -> Result<(), Box<dyn std::error::Error>> {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error.into()),
         };
-        let mut placement: Placement = serde_json::from_str(&raw)?;
+        let saved: SavedWindowState = serde_json::from_str(&raw)?;
+        let mut placement = saved.normal;
         if !placement.valid() {
             return Err("Invalid saved window geometry".into());
         }
+        *state.companion_placement.lock().unwrap() = saved.companion.filter(Placement::valid);
+        state
+            .companion_translucent
+            .store(saved.companion_translucent, Ordering::Relaxed);
         let mut monitors = window.available_monitors()?;
         // Primary monitor is the fallback when the saved display is disconnected.
         if let Some(primary) = window.primary_monitor()? {
@@ -204,12 +221,18 @@ pub fn track(window: &Window) {
     if !state.ready.load(Ordering::Acquire) || window.is_minimized().unwrap_or(true) {
         return;
     }
-    if companion_active(window) {
+    let Ok(companion) = state.companion_restore.try_lock() else {
         return;
-    }
+    };
     let Ok(maximized) = is_maximized(window) else {
         return;
     };
+    if companion.is_some() {
+        if !maximized {
+            track_companion(window, &state);
+        }
+        return;
+    }
     if maximized {
         if let Some(placement) = state.placement.lock().unwrap().as_mut() {
             placement.maximized = true;
@@ -223,6 +246,14 @@ pub fn track(window: &Window) {
     }
 }
 
+fn track_companion(window: &Window, state: &WindowState) {
+    if let Ok(placement) = Placement::read(window) {
+        if placement.valid() {
+            *state.companion_placement.lock().unwrap() = Some(placement);
+        }
+    }
+}
+
 pub fn companion_active(window: &Window) -> bool {
     window
         .state::<WindowState>()
@@ -231,9 +262,46 @@ pub fn companion_active(window: &Window) -> bool {
         .map_or(true, |saved| saved.is_some())
 }
 
+#[derive(Serialize)]
+pub struct CompanionModeStatus {
+    enabled: bool,
+    translucent: bool,
+}
+
 #[tauri::command]
-pub fn set_companion_mode(window: Window, enabled: bool) -> Result<(), String> {
-    change_companion_mode(&window, enabled).map_err(|error| error.to_string())
+pub fn get_companion_mode(window: Window) -> CompanionModeStatus {
+    let state = window.state::<WindowState>();
+    let placement = state.companion_restore.lock().unwrap();
+    CompanionModeStatus {
+        enabled: placement.is_some(),
+        translucent: state.companion_translucent.load(Ordering::Relaxed),
+    }
+}
+
+#[tauri::command]
+pub fn set_companion_mode(window: Window, enabled: bool) -> Result<bool, String> {
+    change_companion_mode(&window, enabled).map_err(|error| error.to_string())?;
+    Ok(window
+        .state::<WindowState>()
+        .companion_translucent
+        .load(Ordering::Relaxed))
+}
+
+#[tauri::command]
+pub fn set_companion_translucency(window: Window, translucent: bool) -> Result<(), String> {
+    let state = window.state::<WindowState>();
+    let mode = state.companion_restore.lock().unwrap();
+    if mode.is_none() {
+        return Err("Companion mode is closed".into());
+    }
+    if state.companion_translucent.load(Ordering::Relaxed) != translucent {
+        crate::window_chrome::set_translucent(&window, translucent)
+            .map_err(|error| error.to_string())?;
+        state
+            .companion_translucent
+            .store(translucent, Ordering::Relaxed);
+    }
+    Ok(())
 }
 
 fn change_companion_mode(window: &Window, enabled: bool) -> Result<(), Box<dyn std::error::Error>> {
@@ -243,6 +311,12 @@ fn change_companion_mode(window: &Window, enabled: bool) -> Result<(), Box<dyn s
         return Ok(());
     }
     if let Some(original) = saved.as_ref() {
+        if !window.is_minimized()? && !is_maximized(window)? {
+            track_companion(window, &state);
+        }
+        if state.companion_translucent.load(Ordering::Relaxed) {
+            crate::window_chrome::set_translucent(window, false)?;
+        }
         restore_companion(window, original)?;
         *saved = None;
         return Ok(());
@@ -275,6 +349,21 @@ fn change_companion_mode(window: &Window, enabled: bool) -> Result<(), Box<dyn s
         area.x + area.width as i32 - compact.width as i32 - compact.frame_width as i32 - inset;
     compact.y = area.y + inset;
     compact.fit(area, COMPANION_MIN_WIDTH, COMPANION_MIN_HEIGHT);
+    if let Some(mut previous) = state.companion_placement.lock().unwrap().clone() {
+        let work_areas: Vec<_> = window
+            .available_monitors()?
+            .iter()
+            .map(WorkArea::from)
+            .collect();
+        if let Some(area) = work_areas
+            .into_iter()
+            .filter(|area| previous.intersection(*area) > 0)
+            .max_by_key(|area| previous.intersection(*area))
+        {
+            previous.fit(area, COMPANION_MIN_WIDTH, COMPANION_MIN_HEIGHT);
+            compact = previous;
+        }
+    }
 
     // Keep the normal bounds available to close-to-tray and exit while compact.
     *state.placement.lock().unwrap() = Some(original.clone());
@@ -295,7 +384,16 @@ fn change_companion_mode(window: &Window, enabled: bool) -> Result<(), Box<dyn s
         }
         return Err(error.into());
     }
+    *state.companion_placement.lock().unwrap() = Some(compact);
     *saved = Some(original);
+    if state.companion_translucent.load(Ordering::Relaxed) {
+        if let Err(error) = crate::window_chrome::set_translucent(window, true) {
+            state.companion_translucent.store(false, Ordering::Relaxed);
+            super::log_boot(&format!(
+                "Could not restore companion translucency: {error}"
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -357,9 +455,14 @@ pub fn save(app: &tauri::AppHandle) {
         let result = (|| -> Result<(), Box<dyn std::error::Error>> {
             let dir = super::get_storage_dir()?;
             std::fs::create_dir_all(&dir)?;
+            let saved = SavedWindowState {
+                normal: placement,
+                companion: state.companion_placement.lock().unwrap().clone(),
+                companion_translucent: state.companion_translucent.load(Ordering::Relaxed),
+            };
             super::atomic_write(
                 &dir.join("window-state.json"),
-                &serde_json::to_string_pretty(&placement)?,
+                &serde_json::to_string_pretty(&saved)?,
             )?;
             Ok(())
         })();
@@ -537,6 +640,15 @@ pub fn set_workspace_window_expansion(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_window_state_accepts_geometry_from_before_companion_preferences() {
+        let original = serde_json::to_string(&placement()).unwrap();
+        let saved: SavedWindowState = serde_json::from_str(&original).unwrap();
+        assert_eq!(saved.normal.x, 200);
+        assert!(saved.companion.is_none());
+        assert!(!saved.companion_translucent);
+    }
 
     #[test]
     fn minimum_size_matches_the_tauri_config() {

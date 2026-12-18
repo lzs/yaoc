@@ -3102,8 +3102,35 @@ textarea {
   color: white;
 }
 .companion-mode .main-body > :is(.sidebar, .pane-resizer, .workspace-pane),
-.companion-mode .integrated-titlebar :is(.gateway-switcher, .workspace-toggle, .window-maximize) {
+.companion-mode .chat-session-header,
+.companion-mode .integrated-titlebar > :is(.brand, .connection-bar),
+.companion-mode .window-maximize {
   display: none;
+}
+
+.companion-mode .integrated-titlebar {
+  height: 34px;
+  gap: 6px;
+  padding: 0 0 0 10px;
+}
+
+.companion-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.companion-title .status-dot {
+  flex: 0 0 8px;
+}
+
+.companion-session-title {
+  color: var(--text-body);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .window-control[aria-pressed='true'] {
@@ -3111,8 +3138,31 @@ textarea {
   background: var(--bg-hover);
 }
 
+.companion-mode .window-control {
+  width: 34px;
+}
+
+.companion-mode .composer-wrapper {
+  margin: 8px 10px 10px;
+}
+
+.companion-mode .composer-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+  padding: 5px 8px;
+}
+
 .companion-mode .composer-input {
-  max-height: min(220px, 30vh);
+  min-height: 24px;
+  max-height: min(96px, 28vh);
+  align-self: center;
+}
+
+.companion-mode .composer-toolbar {
+  width: auto;
+  flex-wrap: nowrap;
 }
 
 .macos-titlebar {
