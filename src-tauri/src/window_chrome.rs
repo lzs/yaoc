@@ -72,7 +72,9 @@ pub fn update_border(window: &Window, focused: bool) {
         };
         // Older Windows versions do not expose native border colors.
         if result < 0 && result != E_INVALIDARG {
-            super::log_boot(&format!("Could not set window border color: {result:#010x}"));
+            super::log_boot(&format!(
+                "Could not set window border color: {result:#010x}"
+            ));
         }
     }
     #[cfg(not(target_os = "windows"))]

@@ -3129,7 +3129,9 @@ textarea {
 
 /* Nested surfaces tint the translucent chat instead of covering it with opaque fills.
    Popup and dialog surfaces retain their opaque theme colors for readability. */
-:root[data-companion-translucent='true'] .companion-mode :is(.composer-wrapper, .message-card.assistant) {
+:root[data-companion-translucent='true']
+  .companion-mode
+  :is(.composer-wrapper, .message-card.assistant) {
   background: color-mix(in srgb, var(--bg-panel) 25%, transparent);
 }
 
@@ -3175,11 +3177,15 @@ textarea {
   background: transparent;
 }
 
-:root[data-companion-translucent='true'] .companion-mode .window-control[aria-pressed='true']:hover {
+:root[data-companion-translucent='true']
+  .companion-mode
+  .window-control[aria-pressed='true']:hover {
   background: color-mix(in srgb, var(--bg-hover) 25%, transparent);
 }
 
-:root[data-companion-translucent='true'] .companion-mode .window-control[aria-pressed='true']:active {
+:root[data-companion-translucent='true']
+  .companion-mode
+  .window-control[aria-pressed='true']:active {
   background: color-mix(in srgb, var(--border-strong) 40%, transparent);
 }
 

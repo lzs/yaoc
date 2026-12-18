@@ -1,6 +1,6 @@
 {
   "name": "yaoc",
-  "version": "2026.1.5-dev12182146",
+  "version": "2026.1.5-dev12182215",
   "description": "Lightweight, non-blocking OpenClaw Gateway Chat & Workspace Client for Windows (x64 & ARM64)",
   "private": true,
   "scripts": {
