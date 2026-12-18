@@ -294,7 +294,57 @@ async function event(sessionKey, state, extra = {}) {
     false,
     'No phantom short-name row'
   );
-  await event('agent:main:test-2', 'final', { message: { content: 'Immediate reply' } });
+  const streamKey = 'agent:main:test-2';
+  const assistant = () => view.messages.find((message) => message.runId === fixtureRun(streamKey));
+  await event(streamKey, 'delta', {
+    message: { role: 'assistant', content: [{ type: 'text', text: 'Checking' }] },
+    deltaText: 'Checking',
+  });
+  assert.equal(assistant().content, 'Checking', 'A snapshot already includes its delta');
+  await event(streamKey, 'delta', { deltaText: ' the weather.' });
+  assert.equal(assistant().content, 'Checking the weather.');
+  listener({
+    event: 'agent',
+    payload: {
+      sessionKey: streamKey,
+      runId: fixtureRun(streamKey),
+      stream: 'tool',
+      data: { name: 'weather', phase: 'start', toolCallId: 'weather-tool' },
+    },
+  });
+  await event(streamKey, 'delta', { deltaText: '\n\nToday' });
+  assert.equal(assistant().content, 'Checking the weather.\n\nToday');
+  assert.equal(assistant().toolCalls[0].status, 'running');
+  await event(streamKey, 'delta', { deltaText: ' will be sunny.' });
+  assert.equal(assistant().content, 'Checking the weather.\n\nToday will be sunny.');
+  assert.equal(assistant().streaming, true, 'The final reply is visible before completion');
+  await event(streamKey, 'delta', { deltaText: '', replace: true });
+  assert.equal(assistant().content, 'Checking the weather.', 'Only the active text is cleared');
+  await event(streamKey, 'delta', { deltaText: 'Checking the wind.', replace: true });
+  assert.equal(assistant().content, 'Checking the weather.\n\nChecking the wind.');
+  listener({
+    event: 'agent',
+    payload: {
+      sessionKey: streamKey,
+      runId: fixtureRun(streamKey),
+      stream: 'tool',
+      data: { name: 'wind', phase: 'start', toolCallId: 'wind-tool' },
+    },
+  });
+  await event(streamKey, 'delta', { deltaText: '', replace: true });
+  await event(streamKey, 'delta', { deltaText: 'Sunny' });
+  await event(streamKey, 'delta', { deltaText: ' and calm.' });
+  assert.equal(
+    assistant().content,
+    'Checking the weather.\n\nChecking the wind.\n\nSunny and calm.'
+  );
+  const streamRun = fixtureRun(streamKey);
+  const finalText = 'Checking the weather.\nChecking the wind.\nSunny and calm.';
+  await event(streamKey, 'final', { message: { content: finalText } });
+  const finalReply = view.messages.find((message) => message.runId === streamRun);
+  assert.equal(finalReply.content, finalText, 'A cumulative final does not duplicate progress');
+  assert.equal(finalReply.streaming, false);
+  assert.equal(finalReply.toolCalls[0].status, 'completed');
   assert.equal(view.isStreaming, false, 'Qualified terminal event clears the same spinner');
   assert.equal(view.streamingSessionKeys.has('agent:main:test-2'), false);
   view.setComposerText('Keep this draft');

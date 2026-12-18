@@ -125,6 +125,54 @@ function extractMessageText(rawContent: any): string {
   return '';
 }
 
+function readChatUpdate(payload: Record<string, any>) {
+  const message = payload.message;
+  const snapshot = extractMessageText(message?.content ?? message?.text);
+  const delta =
+    typeof payload.deltaText === 'string'
+      ? payload.deltaText
+      : typeof payload.delta === 'string'
+        ? payload.delta
+        : '';
+  // OpenClaw can omit the cumulative message on append frames.
+  return {
+    text: snapshot || delta,
+    replaceText: Boolean(snapshot) || payload.replace === true,
+    attachments: message ? extractMessageAttachments(message) : [],
+  };
+}
+
+function preserveToolPreamble(message: ChatMessage): ChatMessage {
+  const text = message.content.trimEnd();
+  if (!text || text === message.toolPreamble?.text) return message;
+  return {
+    ...message,
+    toolPreamble: { text, streamText: (message.streamText ?? text).trimEnd() },
+  };
+}
+
+function displayChatText(message: ChatMessage, streamText: string, replaceText: boolean) {
+  const preamble = message.toolPreamble;
+  if (!preamble || streamText.startsWith(preamble.text)) return streamText;
+  const text = streamText.trimStart();
+  if (preamble.text.startsWith(text)) return preamble.text;
+  // A cumulative snapshot can use different paragraph separators from the live stream.
+  if (replaceText) {
+    const normalizedPreamble = preamble.text.replace(/\s+/g, ' ');
+    const normalizedText = text.replace(/\s+/g, ' ').trimEnd();
+    if (
+      normalizedText === normalizedPreamble ||
+      normalizedText.startsWith(normalizedPreamble + ' ')
+    )
+      return streamText;
+  }
+  // A snapshot can include the last tool's preamble without the earlier ones.
+  if (preamble.streamText && text.startsWith(preamble.streamText)) {
+    return preamble.text + text.slice(preamble.streamText.length);
+  }
+  return preamble.text + '\n\n' + text;
+}
+
 function extractThinkingText(rawMsg: any): string | undefined {
   if (typeof rawMsg?.thinking === 'string' && rawMsg.thinking) {
     return rawMsg.thinking;
@@ -1559,6 +1607,7 @@ export default function App() {
     const unsubEvent = api.onGatewayEvent((frame) => {
       const eventName = frame?.event;
       const payload = frame?.payload || {};
+      const chatUpdate = eventName === 'chat' ? readChatUpdate(payload) : undefined;
 
       // 1. Execution Approval Requested
       if (eventName === 'exec.approval.requested') {
@@ -1883,7 +1932,8 @@ export default function App() {
                 idx >= 0
                   ? existing.map((item, i) => (i === idx ? itemToStore : item))
                   : [...existing, itemToStore];
-              return { ...msg, toolCalls: nextTools };
+              const updated = { ...msg, toolCalls: nextTools };
+              return idx < 0 ? preserveToolPreamble(updated) : updated;
             })
           );
           return;
@@ -1891,7 +1941,7 @@ export default function App() {
       }
 
       // 3. Chat Event (streaming assistant output & final message)
-      if (eventName === 'chat') {
+      if (chatUpdate) {
         const runId = payload.runId || 'active-run';
         const state = payload.state;
         const isFinal = Boolean(
@@ -1901,12 +1951,8 @@ export default function App() {
           state === 'aborted' ||
           state === 'error'
         );
-        const fullTextFromMessage = payload.message
-          ? extractMessageText(payload.message.content ?? payload.message.text)
-          : '';
-        const incomingAtts = payload.message ? extractMessageAttachments(payload.message) : [];
+        const { text, replaceText, attachments } = chatUpdate;
         const incomingTools = payload.message ? extractToolCallsFromRaw(payload.message) : [];
-        const deltaText = typeof payload.delta === 'string' ? payload.delta : '';
 
         if (state === 'error' || payload.error) {
           const errText = payload.error?.message || payload.error || 'Agent run failed';
@@ -1925,8 +1971,9 @@ export default function App() {
 
         setMessages((prev) =>
           upsertStreamingAssistantMessage(prev, runId, (msg) => {
-            const nextContent = fullTextFromMessage ? fullTextFromMessage : msg.content + deltaText;
+            const streamText = replaceText ? text : (msg.streamText ?? msg.content) + text;
             let nextTools = msg.toolCalls;
+            let hasNewTool = false;
             if (incomingTools.length > 0) {
               const merged = [...(msg.toolCalls || [])];
               for (const inc of incomingTools) {
@@ -1935,6 +1982,7 @@ export default function App() {
                   merged[mIdx] = { ...merged[mIdx], ...inc };
                 } else {
                   merged.push(inc);
+                  hasNewTool = true;
                 }
               }
               nextTools = merged;
@@ -1944,13 +1992,15 @@ export default function App() {
                 t.status === 'running' ? { ...t, status: 'completed' as const } : t
               );
             }
-            return {
+            const updated = {
               ...msg,
-              content: nextContent,
-              ...(incomingAtts.length > 0 ? { attachments: incomingAtts } : {}),
+              content: displayChatText(msg, streamText, replaceText),
+              streamText,
+              ...(attachments.length > 0 ? { attachments } : {}),
               ...(nextTools && nextTools.length > 0 ? { toolCalls: nextTools } : {}),
               streaming: !isFinal,
             };
+            return hasNewTool && !isFinal ? preserveToolPreamble(updated) : updated;
           })
         );
       }
@@ -1977,10 +2027,22 @@ export default function App() {
     runId: string,
     updater: (msg: ChatMessage) => ChatMessage
   ): ChatMessage[] {
-    const idx = list.findIndex((m) => m.role === 'assistant' && (m.runId === runId || m.streaming));
+    const exact = list.findIndex((m) => m.role === 'assistant' && m.runId === runId);
+    const idx =
+      exact >= 0
+        ? exact
+        : list.findIndex(
+            (m) =>
+              m.role === 'assistant' &&
+              m.streaming &&
+              (runId === 'active-run' || m.runId === 'active-run')
+          );
     if (idx >= 0) {
       const copy = [...list];
-      copy[idx] = updater(copy[idx]);
+      copy[idx] = updater({
+        ...copy[idx],
+        runId: runId === 'active-run' ? copy[idx].runId : runId,
+      });
       return copy;
     }
     const created: ChatMessage = updater({

@@ -813,12 +813,11 @@ textarea {
 .tool-calls-container {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   margin: 6px 0;
 }
 
 .tool-card {
-  margin: 6px 0;
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: 8px;

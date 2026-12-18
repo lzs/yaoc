@@ -86,6 +86,8 @@ export interface ChatMessage {
   timestamp: number;
   streaming?: boolean;
   runId?: string;
+  streamText?: string;
+  toolPreamble?: { text: string; streamText: string };
   error?: boolean;
 }
 

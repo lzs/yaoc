@@ -1155,6 +1155,16 @@ async function openApp(browser, options = {}) {
         },
         { data, sessionKey }
       );
+    const emitChat = (update) =>
+      tools.evaluate((update) => {
+        window.testEmitGatewayEvent({
+          event: 'chat',
+          payload: { sessionKey: 'main', runId: 'test-run', ...update },
+        });
+      }, update);
+    const progress = tools.locator('.message-body').filter({ hasText: 'Checking the output.' });
+    await emitChat({ state: 'delta', deltaText: 'Checking the output.' });
+    await progress.waitFor();
     await emitTool({
       phase: 'start',
       toolCallId: 'live-command',
@@ -1208,6 +1218,20 @@ async function openApp(browser, options = {}) {
     const failedCard = historyCards.filter({ hasText: 'failed' });
     await failedCard.locator('.tool-status-pill.error').waitFor();
     assert.equal(await failedCard.locator('.tool-card-body').count(), 0);
+    const firstTool = await liveCard.boundingBox();
+    const secondTool = await failedCard.boundingBox();
+    const cardGap = secondTool.y - firstTool.y - firstTool.height;
+    assert.ok(cardGap >= 3 && cardGap <= 5, `Expected compact card spacing, got ${cardGap}px`);
+    await emitChat({ state: 'delta', deltaText: '', replace: true });
+    assert.equal(await progress.innerText(), 'Checking the output.');
+    await emitChat({ state: 'delta', deltaText: 'The command finished.' });
+    await progress.filter({ hasText: 'The command finished.' }).waitFor();
+    await emitChat({ state: 'final', message: { content: 'The command finished.' } });
+    await progress.locator('..').getByText('Streaming...', { exact: false }).waitFor({
+      state: 'hidden',
+    });
+    assert.equal(await progress.innerText(), 'Checking the output.\n\nThe command finished.');
+
     await emitTool(
       { phase: 'start', toolCallId: 'other-session', name: 'SHOULD_NOT_APPEAR' },
       'other'
