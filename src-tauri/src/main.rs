@@ -2127,6 +2127,9 @@ fn main() {
             ) {
                 window_state::track(window);
             }
+            if let tauri::WindowEvent::Focused(focused) = event {
+                window_chrome::update_border(window, *focused);
+            }
             match event {
                 tauri::WindowEvent::CloseRequested { api, .. } => {
                     window_state::save(window.app_handle());
@@ -2151,6 +2154,8 @@ fn main() {
             let config = app.config().app.windows[0].clone();
             let _main = tauri::WebviewWindowBuilder::from_config(app, &config)?
                 .data_directory(distribution::current().webview_directory.clone())
+                // CSS keeps normal windows opaque and reveals the desktop only in companion mode.
+                .transparent(cfg!(target_os = "windows"))
                 .build()?;
             instance.listen(app.handle().clone());
             app.manage(instance);
@@ -2173,6 +2178,10 @@ fn main() {
                 if let Err(error) = window_state::restore(&window.as_ref().window()) {
                     log_boot(&format!("Could not restore window state: {error}"));
                 }
+                window_chrome::update_border(
+                    &window.as_ref().window(),
+                    window.is_focused().unwrap_or(false),
+                );
                 if let Some(icon) = app.default_window_icon().cloned() {
                     let _ = window.set_icon(icon);
                 }

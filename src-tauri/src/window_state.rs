@@ -280,7 +280,9 @@ pub fn get_companion_mode(window: Window) -> CompanionModeStatus {
 
 #[tauri::command]
 pub fn set_companion_mode(window: Window, enabled: bool) -> Result<bool, String> {
-    change_companion_mode(&window, enabled).map_err(|error| error.to_string())?;
+    let result = change_companion_mode(&window, enabled);
+    crate::window_chrome::update_border(&window, window.is_focused().unwrap_or(false));
+    result.map_err(|error| error.to_string())?;
     Ok(window
         .state::<WindowState>()
         .companion_translucent
@@ -294,13 +296,13 @@ pub fn set_companion_translucency(window: Window, translucent: bool) -> Result<(
     if mode.is_none() {
         return Err("Companion mode is closed".into());
     }
-    if state.companion_translucent.load(Ordering::Relaxed) != translucent {
-        crate::window_chrome::set_translucent(&window, translucent)
-            .map_err(|error| error.to_string())?;
-        state
-            .companion_translucent
-            .store(translucent, Ordering::Relaxed);
+    if !cfg!(target_os = "windows") {
+        return Err("Companion translucency is only available on Windows".into());
     }
+    // The transparent native surface is created once; CSS changes only background alpha.
+    state
+        .companion_translucent
+        .store(translucent, Ordering::Relaxed);
     Ok(())
 }
 
@@ -313,9 +315,6 @@ fn change_companion_mode(window: &Window, enabled: bool) -> Result<(), Box<dyn s
     if let Some(original) = saved.as_ref() {
         if !window.is_minimized()? && !is_maximized(window)? {
             track_companion(window, &state);
-        }
-        if state.companion_translucent.load(Ordering::Relaxed) {
-            crate::window_chrome::set_translucent(window, false)?;
         }
         restore_companion(window, original)?;
         *saved = None;
@@ -386,14 +385,6 @@ fn change_companion_mode(window: &Window, enabled: bool) -> Result<(), Box<dyn s
     }
     *state.companion_placement.lock().unwrap() = Some(compact);
     *saved = Some(original);
-    if state.companion_translucent.load(Ordering::Relaxed) {
-        if let Err(error) = crate::window_chrome::set_translucent(window, true) {
-            state.companion_translucent.store(false, Ordering::Relaxed);
-            super::log_boot(&format!(
-                "Could not restore companion translucency: {error}"
-            ));
-        }
-    }
     Ok(())
 }
 

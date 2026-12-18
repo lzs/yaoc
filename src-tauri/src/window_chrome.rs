@@ -35,77 +35,46 @@ pub fn get_window_maximized(window: Window) -> Result<bool, String> {
     crate::window_state::is_maximized(&window).map_err(|error| error.to_string())
 }
 
-#[cfg(target_os = "windows")]
-pub fn set_translucent(
-    window: &Window,
-    translucent: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
-    use std::{ffi::c_void, io, ptr};
-
-    #[link(name = "user32")]
-    extern "system" {
-        fn GetWindowLongPtrW(window: *mut c_void, index: i32) -> isize;
-        fn SetWindowLongPtrW(window: *mut c_void, index: i32, value: isize) -> isize;
-        fn SetLayeredWindowAttributes(window: *mut c_void, key: u32, alpha: u8, flags: u32) -> i32;
-        fn RedrawWindow(
-            window: *mut c_void,
-            rect: *const c_void,
-            region: *mut c_void,
-            flags: u32,
-        ) -> i32;
-    }
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn SetLastError(error: u32);
-    }
-    const GWL_EXSTYLE: i32 = -20;
-    const WS_EX_LAYERED: isize = 0x80000;
-    const LWA_ALPHA: u32 = 0x2;
-    const COMPANION_ALPHA: u8 = 209;
-    const REDRAW_FRAME_AND_CHILDREN: u32 = 0x485;
-    let handle = window.hwnd()?.0;
-    unsafe {
-        SetLastError(0);
-        let old_style = GetWindowLongPtrW(handle, GWL_EXSTYLE);
-        let error = io::Error::last_os_error();
-        if old_style == 0 && error.raw_os_error() != Some(0) {
-            return Err(error.into());
+/// Tint the existing system border without adding an inner CSS outline.
+pub fn update_border(window: &Window, focused: bool) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::ffi::c_void;
+        #[link(name = "dwmapi")]
+        extern "system" {
+            fn DwmSetWindowAttribute(
+                hwnd: *mut c_void,
+                attribute: u32,
+                value: *const c_void,
+                size: u32,
+            ) -> i32;
         }
-        let new_style = if translucent {
-            old_style | WS_EX_LAYERED
-        } else {
-            old_style & !WS_EX_LAYERED
+        const DWMWA_BORDER_COLOR: u32 = 34;
+        const E_INVALIDARG: i32 = 0x80070057u32 as i32;
+        let Ok(hwnd) = window.hwnd() else {
+            return;
         };
-        if old_style != new_style {
-            SetLastError(0);
-            let old = SetWindowLongPtrW(handle, GWL_EXSTYLE, new_style);
-            let error = io::Error::last_os_error();
-            if old == 0 && error.raw_os_error() != Some(0) {
-                return Err(error.into());
-            }
-        }
-        if translucent {
-            if SetLayeredWindowAttributes(handle, 0, COMPANION_ALPHA, LWA_ALPHA) == 0 {
-                let error = io::Error::last_os_error();
-                SetWindowLongPtrW(handle, GWL_EXSTYLE, old_style);
-                return Err(error.into());
-            }
-        } else if old_style != new_style {
-            RedrawWindow(
-                handle,
-                ptr::null(),
-                ptr::null_mut(),
-                REDRAW_FRAME_AND_CHILDREN,
-            );
+        // COLORREF stores red in the low byte. Keep the inactive edge quieter.
+        let color = if !crate::window_state::companion_active(window) {
+            0xFFFFFFFF // DWMWA_COLOR_DEFAULT restores the system border in normal mode.
+        } else if focused {
+            u32::from_le_bytes([217, 133, 59, 0])
+        } else {
+            u32::from_le_bytes([146, 99, 62, 0])
+        };
+        let result = unsafe {
+            DwmSetWindowAttribute(
+                hwnd.0,
+                DWMWA_BORDER_COLOR,
+                (&color as *const u32).cast(),
+                std::mem::size_of_val(&color) as u32,
+            )
+        };
+        // Older Windows versions do not expose native border colors.
+        if result < 0 && result != E_INVALIDARG {
+            super::log_boot(&format!("Could not set window border color: {result:#010x}"));
         }
     }
-    Ok(())
-}
-
-#[cfg(not(target_os = "windows"))]
-pub fn set_translucent(
-    _window: &Window,
-    _translucent: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
-    Err("Companion translucency is only available on Windows".into())
+    #[cfg(not(target_os = "windows"))]
+    let _ = (window, focused);
 }

@@ -3108,6 +3108,39 @@ textarea {
   display: none;
 }
 
+/* Paint each main surface once; foreground colors and opacity stay unchanged. */
+:root[data-companion-translucent='true'],
+:root[data-companion-translucent='true'] body,
+:root[data-companion-translucent='true'] #root {
+  background-color: transparent;
+}
+
+:root[data-companion-translucent='true'] .companion-mode {
+  scrollbar-color: color-mix(in srgb, var(--text-muted) 60%, transparent) transparent;
+}
+
+:root[data-companion-translucent='true'] .companion-mode .chat-pane {
+  background: color-mix(in srgb, var(--bg-root) 82%, transparent);
+}
+
+:root[data-companion-translucent='true'] .companion-mode .integrated-titlebar {
+  background: color-mix(in srgb, var(--bg-panel) 82%, transparent);
+}
+
+/* Nested surfaces tint the translucent chat instead of covering it with opaque fills.
+   Popup and dialog surfaces retain their opaque theme colors for readability. */
+:root[data-companion-translucent='true'] .companion-mode :is(.composer-wrapper, .message-card.assistant) {
+  background: color-mix(in srgb, var(--bg-panel) 25%, transparent);
+}
+
+:root[data-companion-translucent='true'] .companion-mode .message-card.user {
+  background: color-mix(in srgb, var(--bg-user) 40%, transparent);
+}
+
+:root[data-companion-translucent='true'] .companion-mode .message-card.system:not(.error) {
+  background: color-mix(in srgb, var(--bg-elevated) 25%, transparent);
+}
+
 .companion-mode .integrated-titlebar {
   height: 34px;
   gap: 6px;
@@ -3136,6 +3169,18 @@ textarea {
 .window-control[aria-pressed='true'] {
   color: var(--accent);
   background: var(--bg-hover);
+}
+
+:root[data-companion-translucent='true'] .companion-mode .window-control[aria-pressed='true'] {
+  background: transparent;
+}
+
+:root[data-companion-translucent='true'] .companion-mode .window-control[aria-pressed='true']:hover {
+  background: color-mix(in srgb, var(--bg-hover) 25%, transparent);
+}
+
+:root[data-companion-translucent='true'] .companion-mode .window-control[aria-pressed='true']:active {
+  background: color-mix(in srgb, var(--border-strong) 40%, transparent);
 }
 
 .companion-mode .window-control {

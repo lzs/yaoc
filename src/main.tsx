@@ -10,6 +10,9 @@ initTauriBridge();
 
 async function renderApp() {
   const companion = await window.openclawApi?.getCompanionMode?.().catch(() => undefined);
+  document.documentElement.dataset.companionTranslucent = String(
+    Boolean(companion?.enabled && companion?.translucent)
+  );
   ReactDOM.createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
       <App initialCompanion={companion} />

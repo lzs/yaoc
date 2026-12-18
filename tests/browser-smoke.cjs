@@ -548,6 +548,56 @@ async function openApp(browser, options = {}) {
       await page.close();
     }
     for (const theme of ['dark', 'light']) {
+      const page = await openApp(browser, { theme });
+      await page.locator('.message-body').first().waitFor();
+      const paint = () => page.evaluate(() => {
+        const selectors = ['.message-body', '.composer-input', '.companion-session-title'];
+        return {
+          active: document.documentElement.dataset.companionTranslucent,
+          colors: selectors.map((selector) => getComputedStyle(document.querySelector(selector)).color),
+          opacity: selectors.map((selector) => {
+            let opacity = 1;
+            for (let el = document.querySelector(selector); el; el = el.parentElement) {
+              opacity *= Number(getComputedStyle(el).opacity);
+            }
+            return opacity;
+          }),
+          roots: [document.documentElement, document.body, document.getElementById('root')]
+            .map((el) => getComputedStyle(el).backgroundColor),
+        };
+      });
+      await page.keyboard.press('Alt+Shift+M');
+      await page.locator('.companion-mode').waitFor();
+      const opaque = await paint();
+      const toggle = page.getByRole('button', { name: 'Translucent window' });
+      await toggle.click();
+      await page.waitForFunction(() => document.documentElement.dataset.companionTranslucent === 'true');
+      const translucent = await paint();
+      assert.deepEqual(translucent.colors, opaque.colors, `${theme}: foreground colors must not change`);
+      assert.deepEqual(translucent.opacity, [1, 1, 1], `${theme}: foreground stays fully opaque`);
+      assert.deepEqual(translucent.roots, Array(3).fill('rgba(0, 0, 0, 0)'));
+      const image = await require('sharp')(await page.screenshot({ omitBackground: true }))
+        .ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      const alpha = image.data[(80 * image.info.width + 2) * 4 + 3];
+      assert(alpha >= 208 && alpha <= 210, `${theme}: chat must paint at 82% alpha, got ${alpha}`);
+      await page.reload();
+      await page.waitForFunction(() => document.documentElement.dataset.companionTranslucent === 'true');
+      await toggle.click();
+      await page.waitForFunction(() => document.documentElement.dataset.companionTranslucent === 'false');
+      assert.deepEqual((await paint()).colors, opaque.colors);
+      await toggle.click();
+      await page.waitForFunction(() => document.documentElement.dataset.companionTranslucent === 'true');
+      await page.keyboard.press('Alt+Shift+M');
+      await page.waitForFunction(() => document.documentElement.dataset.companionTranslucent === 'false');
+      const restoredRoots = await page.evaluate(() =>
+        [document.documentElement, document.body, document.getElementById('root')]
+          .map((el) => getComputedStyle(el).backgroundColor)
+      );
+      assert(!restoredRoots.includes('rgba(0, 0, 0, 0)'), `${theme}: normal window must be opaque`);
+      await page.close();
+    }
+    console.log('PASS: background-only companion translucency, unchanged foreground, both themes, reload, toggle, and normal-mode restoration.');
+    for (const theme of ['dark', 'light']) {
       const page = await openApp(browser, { theme, maximized: true });
       const header = page.locator('.integrated-titlebar');
       await header.waitFor();

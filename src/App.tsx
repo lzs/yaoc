@@ -1102,6 +1102,14 @@ export default function App({ initialCompanion }: { initialCompanion?: Companion
   const [companionTranslucent, setCompanionTranslucent] = useState(
     initialCompanion?.translucent ?? false
   );
+  useLayoutEffect(() => {
+    document.documentElement.dataset.companionTranslucent = String(
+      companionMode && companionTranslucent
+    );
+    return () => {
+      delete document.documentElement.dataset.companionTranslucent;
+    };
+  }, [companionMode, companionTranslucent]);
   const [companionError, setCompanionError] = useState('');
   const companionPending = useRef(false);
   const canUseCompanion = Boolean(window.openclawApi?.setCompanionMode);
