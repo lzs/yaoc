@@ -61,6 +61,11 @@ const groups = [
   {
     title: 'Workspace and windows',
     shortcuts: [
+      [
+        'Toggle companion mode',
+        'Alt+Shift+M',
+        'While YAOC is focused, switch between a compact always-on-top chat and your usual layout.',
+      ],
       ['Show or hide the workspace', 'Ctrl+Shift+E', 'Open or close the agent workspace drawer.'],
       [
         'Save the workspace file',

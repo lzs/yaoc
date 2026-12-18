@@ -205,6 +205,7 @@ declare global {
         action: 'minimize' | 'toggleMaximize' | 'close' | 'startDragging'
       ) => Promise<void>;
       getWindowMaximized?: () => Promise<boolean>;
+      setCompanionMode?: (enabled: boolean) => Promise<void>;
       onWindowMaximized?: (callback: (maximized: boolean) => void) => () => void;
 
       openExternalUrl?: (url: string) => Promise<{ ok: boolean }>;

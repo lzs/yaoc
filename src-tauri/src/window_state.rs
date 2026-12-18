@@ -4,11 +4,13 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex,
 };
-use tauri::{Manager, PhysicalPosition, PhysicalSize, Window};
+use tauri::{LogicalSize, Manager, Monitor, PhysicalPosition, PhysicalSize, Window};
 
 /// Minimum client size in logical pixels; must match `minWidth`/`minHeight` in tauri.conf.json.
 const MIN_WIDTH: f64 = 800.0;
 const MIN_HEIGHT: f64 = 620.0;
+const COMPANION_MIN_WIDTH: f64 = 380.0;
+const COMPANION_MIN_HEIGHT: f64 = 420.0;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct Placement {
@@ -26,6 +28,7 @@ struct Placement {
 pub struct WindowState {
     ready: AtomicBool,
     placement: Mutex<Option<Placement>>,
+    companion_restore: Mutex<Option<Placement>>,
     /// The workspace drawer's share of the window width while it is open, so
     /// closing the drawer gives that width back. Logical pixels.
     expansion: Mutex<Option<Expansion>>,
@@ -69,7 +72,45 @@ struct WorkArea {
     scale: f64,
 }
 
+impl From<&Monitor> for WorkArea {
+    fn from(monitor: &Monitor) -> Self {
+        let work = monitor.work_area();
+        Self {
+            x: work.position.x,
+            y: work.position.y,
+            width: work.size.width,
+            height: work.size.height,
+            scale: monitor.scale_factor(),
+        }
+    }
+}
+
 impl Placement {
+    fn read(window: &Window) -> tauri::Result<Self> {
+        let position = window.outer_position()?;
+        let inner = window.inner_size()?;
+        let outer = window.outer_size()?;
+        Ok(Self {
+            x: position.x,
+            y: position.y,
+            width: inner.width,
+            height: inner.height,
+            frame_width: outer.width.saturating_sub(inner.width),
+            frame_height: outer.height.saturating_sub(inner.height),
+            scale: window.scale_factor()?,
+            maximized: false,
+        })
+    }
+
+    fn apply(&self, window: &Window) -> tauri::Result<()> {
+        window.set_position(PhysicalPosition::new(self.x, self.y))?;
+        window.set_size(PhysicalSize::new(self.width, self.height))?;
+        if self.maximized {
+            window.maximize()?;
+        }
+        Ok(())
+    }
+
     fn valid(&self) -> bool {
         self.width > 0
             && self.height > 0
@@ -91,7 +132,7 @@ impl Placement {
         width.max(0) * height.max(0)
     }
 
-    fn fit(&mut self, area: WorkArea) {
+    fn fit(&mut self, area: WorkArea, min_width: f64, min_height: f64) {
         let ratio = area.scale / self.scale;
         self.frame_width = (f64::from(self.frame_width) * ratio).round() as u32;
         self.frame_height = (f64::from(self.frame_height) * ratio).round() as u32;
@@ -99,10 +140,10 @@ impl Placement {
         // configured minimum size and the available desktop work area.
         self.width = ((f64::from(self.width) * ratio).round() as u32)
             .min(area.width.saturating_sub(self.frame_width))
-            .max((MIN_WIDTH * area.scale).round() as u32);
+            .max((min_width * area.scale).round() as u32);
         self.height = ((f64::from(self.height) * ratio).round() as u32)
             .min(area.height.saturating_sub(self.frame_height))
-            .max((MIN_HEIGHT * area.scale).round() as u32);
+            .max((min_height * area.scale).round() as u32);
         let right = i64::from(area.x) + i64::from(area.width)
             - i64::from(self.width)
             - i64::from(self.frame_width);
@@ -133,19 +174,7 @@ pub fn restore(window: &Window) -> Result<(), Box<dyn std::error::Error>> {
         if let Some(primary) = window.primary_monitor()? {
             monitors.insert(0, primary);
         }
-        let areas: Vec<_> = monitors
-            .iter()
-            .map(|monitor| {
-                let work = monitor.work_area();
-                WorkArea {
-                    x: work.position.x,
-                    y: work.position.y,
-                    width: work.size.width,
-                    height: work.size.height,
-                    scale: monitor.scale_factor(),
-                }
-            })
-            .collect();
+        let areas: Vec<_> = monitors.iter().map(WorkArea::from).collect();
         if let Some(area) = areas
             .iter()
             .max_by_key(|area| placement.intersection(**area))
@@ -155,15 +184,11 @@ pub fn restore(window: &Window) -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 *area
             };
-            placement.fit(area);
+            placement.fit(area, MIN_WIDTH, MIN_HEIGHT);
             // Keep the normal bounds before maximizing, so restoring down works
             // after relaunching a previously maximized window.
             *state.placement.lock().unwrap() = Some(placement.clone());
-            window.set_position(PhysicalPosition::new(placement.x, placement.y))?;
-            window.set_size(PhysicalSize::new(placement.width, placement.height))?;
-            if placement.maximized {
-                window.maximize()?;
-            }
+            placement.apply(window)?;
         }
         Ok(())
     })();
@@ -179,6 +204,9 @@ pub fn track(window: &Window) {
     if !state.ready.load(Ordering::Acquire) || window.is_minimized().unwrap_or(true) {
         return;
     }
+    if companion_active(window) {
+        return;
+    }
     let Ok(maximized) = is_maximized(window) else {
         return;
     };
@@ -188,26 +216,104 @@ pub fn track(window: &Window) {
         }
         return;
     }
-    if let (Ok(position), Ok(inner), Ok(outer), Ok(scale)) = (
-        window.outer_position(),
-        window.inner_size(),
-        window.outer_size(),
-        window.scale_factor(),
-    ) {
-        let placement = Placement {
-            x: position.x,
-            y: position.y,
-            width: inner.width,
-            height: inner.height,
-            frame_width: outer.width.saturating_sub(inner.width),
-            frame_height: outer.height.saturating_sub(inner.height),
-            scale,
-            maximized,
-        };
+    if let Ok(placement) = Placement::read(window) {
         if placement.valid() {
             *state.placement.lock().unwrap() = Some(placement);
         }
     }
+}
+
+pub fn companion_active(window: &Window) -> bool {
+    window
+        .state::<WindowState>()
+        .companion_restore
+        .try_lock()
+        .map_or(true, |saved| saved.is_some())
+}
+
+#[tauri::command]
+pub fn set_companion_mode(window: Window, enabled: bool) -> Result<(), String> {
+    change_companion_mode(&window, enabled).map_err(|error| error.to_string())
+}
+
+fn change_companion_mode(window: &Window, enabled: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let state = window.state::<WindowState>();
+    let mut saved = state.companion_restore.lock().unwrap();
+    if enabled == saved.is_some() {
+        return Ok(());
+    }
+    if let Some(original) = saved.as_ref() {
+        restore_companion(window, original)?;
+        *saved = None;
+        return Ok(());
+    }
+
+    let current = Placement::read(window)?;
+    let maximized = is_maximized(window)?;
+    let original = if maximized {
+        let mut normal = state
+            .placement
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or("The normal window bounds are unavailable")?;
+        normal.maximized = true;
+        normal
+    } else {
+        current.clone()
+    };
+    let monitor = window
+        .current_monitor()?
+        .ok_or("No monitor found for the YAOC window")?;
+    let area = WorkArea::from(&monitor);
+    let mut compact = current;
+    compact.maximized = false;
+    compact.width = (480.0 * compact.scale).round() as u32;
+    compact.height = (560.0 * compact.scale).round() as u32;
+    let inset = (16.0 * area.scale).round() as i32;
+    compact.x =
+        area.x + area.width as i32 - compact.width as i32 - compact.frame_width as i32 - inset;
+    compact.y = area.y + inset;
+    compact.fit(area, COMPANION_MIN_WIDTH, COMPANION_MIN_HEIGHT);
+
+    // Keep the normal bounds available to close-to-tray and exit while compact.
+    *state.placement.lock().unwrap() = Some(original.clone());
+    let result = (|| -> tauri::Result<()> {
+        window.set_min_size(Some(LogicalSize::new(
+            COMPANION_MIN_WIDTH,
+            COMPANION_MIN_HEIGHT,
+        )))?;
+        if maximized {
+            window.unmaximize()?;
+        }
+        compact.apply(window)?;
+        window.set_always_on_top(true)
+    })();
+    if let Err(error) = result {
+        if restore_companion(window, &original).is_err() {
+            *saved = Some(original);
+        }
+        return Err(error.into());
+    }
+    *saved = Some(original);
+    Ok(())
+}
+
+fn restore_companion(window: &Window, original: &Placement) -> tauri::Result<()> {
+    let mut placement = original.clone();
+    let has_original_monitor = window
+        .available_monitors()?
+        .iter()
+        .map(WorkArea::from)
+        .any(|area| placement.intersection(area) > 0);
+    if !has_original_monitor {
+        if let Some(primary) = window.primary_monitor()? {
+            placement.fit(WorkArea::from(&primary), MIN_WIDTH, MIN_HEIGHT);
+        }
+    }
+    window.set_min_size(Some(LogicalSize::new(MIN_WIDTH, MIN_HEIGHT)))?;
+    placement.apply(window)?;
+    window.set_always_on_top(false)
 }
 
 // Tao's cached maximized flag can lag behind move/resize events. Query the
@@ -333,6 +439,9 @@ pub fn set_workspace_expansion(
     width: f64,
 ) -> tauri::Result<f64> {
     let state = window.state::<WindowState>();
+    if companion_active(window) {
+        return Ok(0.0);
+    }
     let mut current = state.expansion.lock().unwrap();
     let width = if width.is_finite() {
         width.max(0.0)
@@ -486,13 +595,17 @@ mod tests {
         let mut saved = placement();
         saved.x = 4000;
         saved.y = -2000;
-        saved.fit(WorkArea {
-            x: 0,
-            y: 0,
-            width: 1280,
-            height: 720,
-            scale: 1.0,
-        });
+        saved.fit(
+            WorkArea {
+                x: 0,
+                y: 0,
+                width: 1280,
+                height: 720,
+                scale: 1.0,
+            },
+            MIN_WIDTH,
+            MIN_HEIGHT,
+        );
         assert_eq!(
             (saved.x, saved.y, saved.width, saved.height),
             (0, 0, 1264, 681)
@@ -511,7 +624,7 @@ mod tests {
             scale: 1.5,
         };
         assert!(saved.intersection(area) > 0);
-        saved.fit(area);
+        saved.fit(area, MIN_WIDTH, MIN_HEIGHT);
         assert_eq!((saved.width, saved.height, saved.scale), (2040, 1290, 1.5));
         assert!(saved.x >= -2560 && saved.x + saved.width as i32 + saved.frame_width as i32 <= 0);
     }

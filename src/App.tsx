@@ -1097,6 +1097,42 @@ export default function App() {
   // Chat width to hold during window resizes; null while the drawer is closed or settling.
   const pinnedChatWidthRef = useRef<number | null>(null);
   const drawerChangeRef = useRef(0);
+  const [companionMode, setCompanionMode] = useState(false);
+  const [companionError, setCompanionError] = useState('');
+  const companionPending = useRef(false);
+  const canUseCompanion = Boolean(window.openclawApi?.setCompanionMode);
+
+  async function changeCompanionMode(enabled: boolean) {
+    const api = window.openclawApi;
+    if (!api?.setCompanionMode || companionPending.current) return false;
+    companionPending.current = true;
+    setCompanionError('');
+    const previousPinnedWidth = pinnedChatWidthRef.current;
+    drawerChangeRef.current++;
+    pinnedChatWidthRef.current = null;
+    try {
+      await api.setCompanionMode(enabled);
+      setCompanionMode(enabled);
+      return true;
+    } catch (error) {
+      pinnedChatWidthRef.current = previousPinnedWidth;
+      setCompanionError(
+        'Could not change companion mode: ' +
+          (error instanceof Error ? error.message : String(error))
+      );
+      return false;
+    } finally {
+      companionPending.current = false;
+    }
+  }
+
+  async function toggleWorkspace() {
+    if (companionMode) {
+      if (await changeCompanionMode(false)) setShowWorkspacePane(true);
+    } else {
+      setShowWorkspacePane((visible) => !visible);
+    }
+  }
   const followingWindowResizeRef = useRef(false);
   const chatWidthNow = () =>
     window.innerWidth -
@@ -1108,6 +1144,7 @@ export default function App() {
     const api = window.openclawApi;
     const change = ++drawerChangeRef.current;
     pinnedChatWidthRef.current = null;
+    if (companionMode) return;
     const drawerWidth = workspaceWidthRef.current + PANE_RESIZER_WIDTH;
     const startWidth = window.innerWidth;
     // Hold the chat width only once the page sees the window's new size.
@@ -1137,7 +1174,7 @@ export default function App() {
       .setWorkspaceWindowExpansion(opening ? 'open' : 'close', drawerWidth)
       .then((amount) => settle(opening ? amount : -amount))
       .catch(() => settle(0));
-  }, [showWorkspacePane, widenWindowForWorkspace]);
+  }, [showWorkspacePane, widenWindowForWorkspace, companionMode]);
 
   // Drawer width changes: from a window resize the chat keeps its width; from
   // the divider (or loaded settings) the chat width changes, so hold the new one.
@@ -1155,8 +1192,9 @@ export default function App() {
   }, [workspaceWidth, sidebarWidth]);
 
   useEffect(() => {
-    if (!showWorkspacePane) return;
+    if (!showWorkspacePane || companionMode) return;
     const followWindow = () => {
+      if (companionPending.current) return;
       const pinned = pinnedChatWidthRef.current;
       if (pinned === null) return;
       const available = window.innerWidth - sidebarWidthRef.current - 2 * PANE_RESIZER_WIDTH;
@@ -1170,7 +1208,7 @@ export default function App() {
     };
     window.addEventListener('resize', followWindow);
     return () => window.removeEventListener('resize', followWindow);
-  }, [showWorkspacePane]);
+  }, [showWorkspacePane, companionMode]);
 
   const uiStateRef = useRef<UiSessionState>({
     autoConnect,
@@ -3129,7 +3167,20 @@ export default function App() {
         )
           return;
         e.preventDefault();
-        setShowWorkspacePane((v) => !v);
+        void toggleWorkspace();
+        return;
+      }
+      if (
+        canUseCompanion &&
+        e.altKey &&
+        e.shiftKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        (e.code === 'KeyM' || e.key.toLowerCase() === 'm')
+      ) {
+        if (e.defaultPrevented || e.isComposing || e.repeat || isRecordingHotkey) return;
+        e.preventDefault();
+        void changeCompanionMode(!companionMode);
         return;
       }
       // Quick Switcher (Ctrl+P for search) & Command Palette (Ctrl+Shift+P for commands) — no Ctrl+K
@@ -3199,6 +3250,8 @@ export default function App() {
     showNewSessionInput,
     settingsTab,
     resetConfirmation,
+    canUseCompanion,
+    companionMode,
   ]);
 
   function openKeyboardShortcuts() {
@@ -3655,16 +3708,27 @@ export default function App() {
 
   return (
     <div
-      className="app-shell"
+      className={`app-shell${companionMode ? ' companion-mode' : ''}`}
       onKeyDown={(e) => {
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && showWorkspacePane) {
+        if (
+          (e.ctrlKey || e.metaKey) &&
+          e.key.toLowerCase() === 's' &&
+          showWorkspacePane &&
+          !companionMode
+        ) {
           e.preventDefault();
           handleSaveWorkspaceFile();
         }
       }}
     >
       {/* Top Navigation & Connection Bar */}
-      <TitleBar platform={sysInfo?.platform}>
+      <TitleBar
+        platform={sysInfo?.platform}
+        companion={companionMode}
+        onToggleCompanion={
+          canUseCompanion ? () => void changeCompanionMode(!companionMode) : undefined
+        }
+      >
         <div className="brand">
           <img
             src={YAOC_ICON_URL}
@@ -3689,8 +3753,8 @@ export default function App() {
           />
 
           <button
-            className={`btn ${showWorkspacePane ? 'btn-primary' : ''}`}
-            onClick={() => setShowWorkspacePane((v) => !v)}
+            className={`btn workspace-toggle${showWorkspacePane ? ' btn-primary' : ''}`}
+            onClick={() => void toggleWorkspace()}
             title="Show or hide the agent workspace (Ctrl+Shift+E)"
             aria-keyshortcuts="Control+Shift+E"
           >
@@ -3739,6 +3803,11 @@ export default function App() {
       </TitleBar>
 
       {/* Main Content Area */}
+      {companionError && (
+        <div className="storage-error" role="alert">
+          {companionError}
+        </div>
+      )}
       {profileStorageError && (
         <div className="storage-error" role="alert">
           {profileStorageError}
@@ -6389,26 +6458,26 @@ export default function App() {
         selectedAgentId={selectedAgentId}
         agents={agents}
         workspaceFiles={workspaceFiles}
-        showWorkspacePane={showWorkspacePane}
+        showWorkspacePane={showWorkspacePane && !companionMode}
         theme={theme}
         notificationsEnabled={notificationsEnabled}
         notificationSound={notificationSound}
         isConnected={connStatus.state === 'connected'}
         onSelectSession={(key) => handleSelectSession(key)}
-        onSelectFile={(filePath) => {
+        onSelectFile={async (filePath) => {
+          if (companionMode && !(await changeCompanionMode(false))) return;
           setShowWorkspacePane(true);
           loadWorkspaceFile(selectedAgentId, filePath);
         }}
-        onNewSession={() => {
+        onNewSession={async () => {
+          if (companionMode && !(await changeCompanionMode(false))) return;
           setShowNewSessionInput(true);
         }}
         onOpenSettings={() => {
           setShowProfileModal(true);
         }}
         onOpenKeyboardShortcuts={openKeyboardShortcuts}
-        onToggleWorkspace={() => {
-          setShowWorkspacePane((v) => !v);
-        }}
+        onToggleWorkspace={() => void toggleWorkspace()}
         onToggleTheme={() => {
           setTheme((prev) => (prev === 'dark' ? 'light' : prev === 'light' ? 'system' : 'dark'));
         }}

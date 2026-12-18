@@ -3101,6 +3101,20 @@ textarea {
   background: #c42b1c;
   color: white;
 }
+.companion-mode .main-body > :is(.sidebar, .pane-resizer, .workspace-pane),
+.companion-mode .integrated-titlebar :is(.gateway-switcher, .workspace-toggle, .window-maximize) {
+  display: none;
+}
+
+.window-control[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--bg-hover);
+}
+
+.companion-mode .composer-input {
+  max-height: min(220px, 30vh);
+}
+
 .macos-titlebar {
   padding-left: 96px;
   padding-right: 16px;

@@ -16,7 +16,7 @@ It requires Windows 11 (x64 or ARM64), and is intended as a replacement for the 
 - Export a conversation to a Markdown file or a self-contained HTML page.
 - Agent/session switching, Gateway-synced session pins, model selection, Gateway-advertised reasoning choices, and session actions.
 - Gateway workspace browsing and editing of existing files, where the Gateway exposes those methods. The download button saves a copy of the open file to this PC.
-- Dark/light/system themes, resizable panels, a system tray icon, and a configurable global shortcut (default **Alt+Shift+3**).
+- Dark/light/system themes, resizable panels, an always-on-top companion mode, a system tray icon, and a configurable global shortcut (default **Alt+Shift+3**).
 - Automatic Windows background efficiency mode while unfocused, minimized, or hidden in the tray.
 - An offline demo for trying the interface without a Gateway.
 
@@ -47,6 +47,7 @@ These are good places to start exploring:
 - **Ctrl+P** opens the **Quick Switcher** to find sessions across agents and search workspace files. Type part of a name to jump straight to it.
 - **Ctrl+Shift+P** opens the **Command Palette**. Browse or search actions such as switching agents, changing themes, managing connections, and showing the workspace editor.
 - **Ctrl+Shift+E** shows or hides the workspace. By default the window widens to make room for it, so the chat keeps its width, and shrinks back when the workspace closes (Settings → General → Workspace). While it is open, resizing the window resizes the workspace rather than the chat.
+- **Alt+Shift+M** or the title-bar pin toggles companion mode while YAOC is focused. The global show/hide shortcut still works in companion mode.
 - **Ctrl+/** opens the full **keyboard shortcut reference** in Settings. You can also click **Shortcuts** at the bottom of the sidebar.
 - Type **/** at the start of a message to discover **slash commands and reusable prompt templates**.
 

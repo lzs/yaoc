@@ -1594,8 +1594,10 @@ fn toggle_main_window(app: &AppHandle) {
         } else {
             let _ = window.unminimize();
             let _ = window.show();
-            let _ = window.set_always_on_top(true);
-            let _ = window.set_always_on_top(false);
+            if !window_state::companion_active(&window.as_ref().window()) {
+                let _ = window.set_always_on_top(true);
+                let _ = window.set_always_on_top(false);
+            }
             let _ = window.set_focus();
         }
         refresh_efficiency_mode(app);
@@ -2201,6 +2203,7 @@ fn main() {
             save_copy::save_file_copy,
             save_copy::export_transcript,
             window_state::set_workspace_window_expansion,
+            window_state::set_companion_mode,
             set_taskbar_progress,
             show_notification,
             play_notification_sound,

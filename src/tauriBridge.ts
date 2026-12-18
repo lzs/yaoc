@@ -125,6 +125,8 @@ export function initTauriBridge(): void {
     windowAction: (action: 'minimize' | 'toggleMaximize' | 'close' | 'startDragging') =>
       invokeWithError<void>('window_action', { action }),
     getWindowMaximized: () => invokeWithError<boolean>('get_window_maximized'),
+    setCompanionMode: (enabled: boolean) =>
+      invokeWithError<void>('set_companion_mode', { enabled }),
     onWindowMaximized: (callback: (maximized: boolean) => void) => {
       let unlisten: (() => void) | null = null;
       let disposed = false;

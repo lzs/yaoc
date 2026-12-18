@@ -86,12 +86,16 @@ async function openApp(browser, options = {}) {
     window.testWorkspaceFiles = options.workspaceFiles ? { ...options.workspaceFiles } : null;
 
     window.testWindowActions = [];
+    window.testCompanionChanges = [];
     let maximized = Boolean(options.maximized);
     const windowCallbacks = new Set();
 
     window.testExports = [];
     window.testExpansions = [];
     window.openclawApi = {
+      setCompanionMode: async (enabled) => {
+        window.testCompanionChanges.push(enabled);
+      },
       setWorkspaceWindowExpansion: async (change, width) => {
         window.testExpansions.push({ change, width });
         return 0;
@@ -451,6 +455,32 @@ async function openApp(browser, options = {}) {
       await editor.fill('Core edited');
       await save.click();
       await page.waitForFunction(() => window.testWorkspaceFiles['AGENTS.md'] === 'Core edited');
+      await page.close();
+    }
+    {
+      const page = await openApp(browser);
+      const pin = page.getByRole('button', { name: 'Companion mode', exact: true });
+      const workspace = page.locator('.workspace-pane');
+      const sidebar = page.locator('.sidebar');
+      const chat = page.locator('.chat-pane');
+      await page.getByRole('button', { name: 'Workspace Files' }).click();
+      await workspace.waitFor();
+      const originalDrawerWidth = (await workspace.boundingBox()).width;
+      await page.keyboard.press('Alt+Shift+M');
+      await workspace.waitFor({ state: 'hidden' });
+      await sidebar.waitFor({ state: 'hidden' });
+      assert.equal(await pin.getAttribute('aria-pressed'), 'true');
+      await page.setViewportSize({ width: 380, height: 420 });
+      assert.equal((await chat.boundingBox()).width, 380);
+      const close = await page.getByRole('button', { name: 'Close window' }).boundingBox();
+      assert(close.x + close.width <= 380);
+      await page.setViewportSize({ width: 1360, height: 860 });
+      await pin.click();
+      await workspace.waitFor();
+      await sidebar.waitFor();
+      assert.equal((await workspace.boundingBox()).width, originalDrawerWidth);
+      assert.equal(await pin.getAttribute('aria-pressed'), 'false');
+      assert.deepEqual(await page.evaluate(() => window.testCompanionChanges), [true, false]);
       await page.close();
     }
     for (const theme of ['dark', 'light']) {

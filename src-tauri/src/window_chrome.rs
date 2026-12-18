@@ -15,6 +15,7 @@ pub enum WindowAction {
 pub fn window_action(window: Window, action: WindowAction) -> Result<(), String> {
     let result = match action {
         WindowAction::Minimize => window.minimize(),
+        WindowAction::ToggleMaximize if crate::window_state::companion_active(&window) => Ok(()),
         WindowAction::ToggleMaximize => {
             if crate::window_state::is_maximized(&window).map_err(|error| error.to_string())? {
                 window.unmaximize()

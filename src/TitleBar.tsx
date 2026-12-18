@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Copy, Minus, Square, X } from 'lucide-react';
+import { Copy, Minus, Pin, PinOff, Square, X } from 'lucide-react';
 
 function windowAction(action: 'minimize' | 'toggleMaximize' | 'close' | 'startDragging') {
   void window.openclawApi?.windowAction?.(action).catch(console.error);
@@ -7,9 +7,13 @@ function windowAction(action: 'minimize' | 'toggleMaximize' | 'close' | 'startDr
 
 export default function TitleBar({
   platform,
+  companion,
+  onToggleCompanion,
   children,
 }: {
   platform?: string;
+  companion: boolean;
+  onToggleCompanion?: () => void;
   children: ReactNode;
 }) {
   const [maximized, setMaximized] = useState(false);
@@ -44,12 +48,33 @@ export default function TitleBar({
         )
           return;
         event.preventDefault();
-        windowAction(event.detail === 2 ? 'toggleMaximize' : 'startDragging');
+        if (event.detail !== 2 || !companion) {
+          windowAction(event.detail === 2 ? 'toggleMaximize' : 'startDragging');
+        }
       }}
     >
       {children}
       {!macOS && (
         <div className="window-controls" role="group" aria-label="Window controls">
+          {onToggleCompanion && (
+            <button
+              type="button"
+              className="window-control"
+              aria-label="Companion mode"
+              aria-pressed={companion}
+              aria-keyshortcuts="Alt+Shift+M"
+              title={
+                companion ? 'Exit companion mode (Alt+Shift+M)' : 'Companion mode (Alt+Shift+M)'
+              }
+              onClick={onToggleCompanion}
+            >
+              {companion ? (
+                <PinOff size={15} aria-hidden="true" />
+              ) : (
+                <Pin size={15} aria-hidden="true" />
+              )}
+            </button>
+          )}
           <button
             type="button"
             className="window-control"
@@ -61,7 +86,7 @@ export default function TitleBar({
           </button>
           <button
             type="button"
-            className="window-control"
+            className="window-control window-maximize"
             aria-label={maximized ? 'Restore window' : 'Maximize window'}
             title={maximized ? 'Restore' : 'Maximize'}
             onClick={() => windowAction('toggleMaximize')}
