@@ -394,14 +394,34 @@ async function openApp(browser, options = {}) {
       );
       await updates.getByText(/Save file changes, send or clear drafts/).waitFor();
       await updates.keyboard.press('Escape');
-      await updates.locator('.session-item').filter({ hasText: originalSession }).first().click();
+      // Force the deferred session focus to run between selecting and deleting text,
+      // matching the ordering that can interrupt Playwright fill('') on a slow runner.
+      await updates.evaluate(() => {
+        const request = window.requestAnimationFrame.bind(window);
+        const frames = [];
+        window.requestAnimationFrame = (callback) => {
+          frames.push(callback);
+          return 1_000_000_000 + frames.length;
+        };
+        window.testResumeComposerFocus = () => {
+          window.requestAnimationFrame = request;
+          for (const callback of frames) callback(performance.now());
+        };
+      });
+      await updates.locator('.session-item').getByText(originalSession, { exact: true }).click();
       assert.equal(await composer.inputValue(), 'Draft in another session');
-      await composer.fill('');
+      await composer.selectText();
+      await updates.evaluate(() => window.testResumeComposerFocus());
+      await composer.press('Delete');
+      assert.equal(await composer.inputValue(), '', 'The draft must actually clear before restart');
       await openUpdates();
       updates.once('dialog', (dialog) => dialog.accept());
       await updates.getByRole('button', { name: 'Update and restart', exact: true }).click();
       await updates.waitForFunction(() => window.testUpdateInstalled === true);
       await updates.close();
+      console.log(
+        'PASS: update restart guard, background drafts, deferred focus, and confirmed installation.'
+      );
     }
     for (const theme of ['dark', 'light']) {
       const page = await openApp(browser, {

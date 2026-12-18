@@ -818,7 +818,10 @@ export default function App({ initialCompanion }: { initialCompanion?: Companion
     };
     focus();
     if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(focus);
+      requestAnimationFrame(() => {
+        // Preserve text selected after the immediate focus (for example before Delete).
+        if (document.activeElement !== composerInputRef.current) focus();
+      });
     }
   }
   const [isDraggingOverChat, setIsDraggingOverChat] = useState(false);

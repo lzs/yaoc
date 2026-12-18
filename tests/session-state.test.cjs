@@ -42,6 +42,8 @@ vm.runInNewContext(compile(fs.readFileSync('src/runCompletion.ts', 'utf8')), {
 const requests = [];
 const notifications = [];
 let focused = true;
+const animationFrames = [];
+const testDocument = { hasFocus: () => focused, activeElement: null };
 const runIds = new Map();
 let runCounter = 0;
 const waiters = new Map();
@@ -133,7 +135,11 @@ vm.runInNewContext(compile(testSource), {
       if (name === 'keydown') keydownListeners.delete(callback);
     },
   },
-  document: { hasFocus: () => focused },
+  document: testDocument,
+  requestAnimationFrame(callback) {
+    animationFrames.push(callback);
+    return animationFrames.length;
+  },
   localStorage: { getItem: () => null, setItem() {} },
   setTimeout(callback) {
     timers.set(++timerId, callback);
@@ -712,6 +718,7 @@ async function event(sessionKey, state, extra = {}) {
   // Session selection returns focus and positions cursor at the end of the message entry box
   let composerFocused = false;
   let cursorSelection = null;
+  animationFrames.length = 0;
   view.composerInputRef.current = {
     disabled: false,
     value: 'Hello draft',
@@ -719,8 +726,11 @@ async function event(sessionKey, state, extra = {}) {
     selectionEnd: 0,
     focus() {
       composerFocused = true;
+      testDocument.activeElement = this;
     },
     setSelectionRange(start, end) {
+      this.selectionStart = start;
+      this.selectionEnd = end;
       cursorSelection = { start, end };
     },
   };
@@ -731,7 +741,17 @@ async function event(sessionKey, state, extra = {}) {
     { start: 11, end: 11 },
     'Caret must be placed at the end of the message entry box'
   );
-  console.log('PASS: session selection returns focus to message entry box with cursor at end');
+  view.composerInputRef.current.setSelectionRange(0, 11);
+  assert(animationFrames.length > 0, 'Session selection must exercise its deferred focus retry');
+  for (const callback of animationFrames.splice(0)) callback();
+  assert.deepEqual(
+    cursorSelection,
+    { start: 0, end: 11 },
+    'Deferred focus must preserve a selection made before clearing a draft'
+  );
+  console.log(
+    'PASS: session selection focuses the composer without resetting a later text selection'
+  );
 
   focused = false;
   view.handleSelectSession('notification-check');
