@@ -5239,7 +5239,7 @@ dependencies = [
 
 [[package]]
 name = "yaoc"
-version = "2026.1.5-dev12182234"
+version = "2026.1.5"
 dependencies = [
  "base64 0.22.1",
  "dunce",
