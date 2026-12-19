@@ -7,6 +7,7 @@ param(
     [string]$Channel = 'Canary',
     [string]$BuildRoot = (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Builds\yaoc'),
     [switch]$Msix,
+    [switch]$ReleaseChecks,
     # Retained for existing commands; equivalent to -Channel Official.
     [switch]$Official,
     [switch]$Sign,
@@ -86,6 +87,20 @@ try {
     }
     npm.cmd ci --prefer-offline
     if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
+    if ($ReleaseChecks) {
+        npm.cmd audit
+        if ($LASTEXITCODE -ne 0) { throw 'Dependency audit failed.' }
+        npm.cmd run format:check
+        if ($LASTEXITCODE -ne 0) { throw 'Formatting checks failed.' }
+        cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+        if ($LASTEXITCODE -ne 0) { throw 'Rust formatting failed.' }
+        if (!(Get-Command cargo-audit -ErrorAction SilentlyContinue)) {
+            cargo install cargo-audit --version 0.22.2 --locked
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot install cargo-audit.' }
+        }
+        cargo audit --file src-tauri/Cargo.lock
+        if ($LASTEXITCODE -ne 0) { throw 'Rust dependency audit failed.' }
+    }
     npm.cmd run check
     if ($LASTEXITCODE -ne 0) { throw 'Source checks failed.' }
     npm.cmd test
@@ -97,6 +112,14 @@ try {
         npm.cmd run dist:all
         if ($LASTEXITCODE -ne 0) { throw "$Channel build failed." }
     }
+    if ($ReleaseChecks) {
+        cargo test --locked --release --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-gnullvm
+        if ($LASTEXITCODE -ne 0) { throw 'Native Rust tests failed.' }
+        cargo test --locked --release --manifest-path src-tauri/Cargo.toml --package webview2-com-sys --lib --target x86_64-pc-windows-gnullvm
+        if ($LASTEXITCODE -ne 0) { throw 'Portable loader tests failed.' }
+        cargo clippy --locked --release --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-gnullvm -- -D warnings
+        if ($LASTEXITCODE -ne 0) { throw 'Rust Clippy checks failed.' }
+    }
     npm.cmd run test:browser
     if ($LASTEXITCODE -ne 0) { throw 'Browser tests failed.' }
     npm.cmd run notices
@@ -105,7 +128,7 @@ try {
         # Retire installer outputs from an earlier Beta/Official run so SHA256SUMS.txt
         # never pairs a stale installer with these Canary executables.
         $release = Join-Path $BuildRoot 'release'
-        $stale = @('yaoc-setup.exe', 'yaoc-setup.exe.sig', 'installer-update.json') |
+        $stale = @('yaoc-setup.exe', 'yaoc-setup.exe.sig', 'installer-update.json', 'github') |
             ForEach-Object { Join-Path $release $_ } | Where-Object { Test-Path -LiteralPath $_ }
         if ($stale) {
             $retired = Join-Path $release ('archive\retired-installers-' + [DateTimeOffset]::Now.ToUnixTimeMilliseconds())

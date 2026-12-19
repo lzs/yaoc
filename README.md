@@ -68,7 +68,7 @@ npm.cmd run notices
 npm.cmd run package:portable
 ```
 
-These commands assume the Rust GNU/LLVM targets and LLVM-MinGW are installed. See [Build instructions](docs/BUILD.md) for setup, browser tests, Beta/official build modes, and packaging. See [Technical design](docs/TECHNICAL_DESIGN.md) for implementation details.
+These commands assume the Rust GNU/LLVM targets and LLVM-MinGW are installed. See [Build instructions](docs/BUILD.md) for setup, browser tests, Beta/official build modes, and packaging. For publishing, use the [concise release guide](docs/RELEASING.md) or [Microsoft Store checklist](docs/STORE_RELEASE.md). See [Technical design](docs/TECHNICAL_DESIGN.md) for implementation details.
 
 ## Data and security
 

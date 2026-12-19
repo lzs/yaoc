@@ -1,5 +1,7 @@
 # Distribution and updates
 
+For the short, scripted release process, see [RELEASING.md](RELEASING.md); the Store-only checklist is [STORE_RELEASE.md](STORE_RELEASE.md).
+
 YAOC ships one combined per-user NSIS installer (`yaoc-setup.exe`) and standalone single-file executables for Windows x64 and ARM64. Both contain the same application executable for a given architecture/version. "Portable" means no installer is required; settings stay on the Windows account.
 
 Both modes share %APPDATA%\yaoc and the WebView2 profile at %LOCALAPPDATA%\io.github.lzs.yaoc. DPAPI-protected credentials remain account-bound. A user-profile file lock is acquired before mode detection, credentials, WebView2, notification integration or hotkeys. Another launch signals the primary to show its window and exits. Only one instance can use the shared profile, including across logon sessions (Windows cannot focus another session's desktop).
@@ -88,7 +90,7 @@ References: [Certum SimplySign setup](https://support.certum.eu/en/installation-
 
 The custom NSIS template captures the exact bundle-type-patched application payload before Tauri restores its input. Packaging promotes that payload to the target executable and portable outputs, then hashes it. A verified pristine backup allows repeat packaging. Tauri generates detached updater signatures for the completed combined installer.
 
-package:installers generates installer-update.json for official builds from the combined installer .sig file, mapping both Windows architectures to the same URL and signature. Publish both portable ZIPs, the combined installer, its .sig file, installer-update.json, SHA256SUMS.txt, LICENSE and THIRD_PARTY_LICENSES.txt together as an immutable non-prerelease GitHub release tagged v<version>. Never publish Beta artifacts as official updates. No Tauri private signing identity is supplied by this repository.
+package:installers generates installer-update.json for official builds from the combined installer .sig file, mapping both Windows architectures to the same URL and signature. Official packaging collects the eight upload files in `release/github/`, with checksums covering that upload set. Publish every file in that folder (prefer its verified archive copy) together as an immutable non-prerelease GitHub release tagged v<version>. Never publish Beta artifacts as official updates. No Tauri private signing identity is supplied by this repository.
 
 ## GitHub Actions signing
 

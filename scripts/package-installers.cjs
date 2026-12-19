@@ -106,8 +106,13 @@ try {
     cwd: root,
   });
   if (packaged.status !== 0) throw new Error('Portable packaging failed');
-  if (official) require('./installer-update-metadata.cjs').generate();
-  else fs.rmSync(path.join(root, 'release', 'installer-update.json'), { force: true });
+  if (official) {
+    require('./installer-update-metadata.cjs').generate();
+    const upload = require('./github-release-files.cjs').prepareGitHubFiles(
+      path.join(root, 'release')
+    );
+    console.log('Upload every file in: ' + upload);
+  } else fs.rmSync(path.join(root, 'release', 'installer-update.json'), { force: true });
 } catch (e) {
   console.error(e.message);
   process.exitCode = 1;
